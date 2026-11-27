@@ -588,6 +588,7 @@ final class Connector
                 'assistantimprove' => $this->cmdAssistantImprove($request),
                 'assistantfix' => $this->cmdAssistantFix($request),
                 'assistantfixmany' => $this->cmdAssistantFixMany($request),
+                'assistantsearch' => $this->cmdAssistantSearch($request),
                 'speech' => $this->cmdSpeech($request),
                 'serviceverify' => $this->cmdServiceVerify($request),
                 'pagespeed' => $this->cmdPageSpeed($request),

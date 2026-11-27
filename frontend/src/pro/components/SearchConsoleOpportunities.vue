@@ -7,6 +7,8 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useSearchConsoleStore } from '../stores/searchConsole'
+import { useAssistantStore } from '../../stores/assistant'
+import { useAuthStore } from '../../stores/auth'
 import { errorText } from '../../i18n/apiMessage'
 
 defineProps({
@@ -53,6 +55,16 @@ const open = ref({ lowCtr: true, striking: true, declining: true, competing: tru
 
 function pathOf(row) {
   return row.path || row.key
+}
+
+// KI-Auftrag zu einer Zeile. Der Server sucht die Zeile selbst wieder heraus
+// (gleiche Regel, gleiche Filter); Fehler zeigt das Assistenten-Fenster.
+const assistant = useAssistantStore()
+const auth = useAuthStore()
+function askAssistant(kind, row) {
+  // Die Zeilen der Seitenlisten tragen eine Adresse, die übrigen eine Suchanfrage.
+  const target = kind === 'striking' || kind === 'competing' ? { query: row.key } : { url: row.key }
+  assistant.searchTask(kind, target, gsc.filters, locale.value)
 }
 </script>
 
@@ -115,6 +127,15 @@ function pathOf(row) {
                 <td class="num">{{ formatters.ctr(row.expectedCtr) }}</td>
                 <td class="num">+{{ formatters.clicks(row.potential) }}</td>
                 <td class="act">
+                  <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn gsc-opp-ai"
+                    :disabled="!row.fileId || assistant.busy"
+                    :title="row.fileId ? $t('searchConsole.opp.ai.ctr') : $t('searchConsole.perf.noFile')"
+                    @click="askAssistant('ctr', row)"
+                  >
+                    <v-icon icon="mdi-auto-fix" size="16" />
+                  </button>
                   <button class="gsc-opp-btn" :title="$t('searchConsole.perf.showQueries')" @click="emit('show-queries', row)">
                     <v-icon icon="mdi-text-search" size="16" />
                   </button>
@@ -136,19 +157,44 @@ function pathOf(row) {
             <thead>
               <tr>
                 <th>{{ $t('searchConsole.perf.column.query') }}</th>
+                <th>{{ $t('searchConsole.opp.strongestPage') }}</th>
                 <th class="num">{{ $t('searchConsole.perf.metric.position') }}</th>
                 <th class="num">{{ $t('searchConsole.perf.metric.impressions') }}</th>
                 <th class="num">{{ $t('searchConsole.perf.metric.clicks') }}</th>
                 <th class="num">{{ $t('searchConsole.perf.metric.ctr') }}</th>
+                <th class="act" />
               </tr>
             </thead>
             <tbody>
               <tr v-for="row in data.striking" :key="row.key">
                 <td class="key">{{ row.key }}</td>
+                <td class="key">
+                  <a v-if="row.page" :href="row.page.key" target="_blank" rel="noopener noreferrer">{{ pathOf(row.page) }}</a>
+                  <span v-else class="gsc-opp-nopage">{{ $t('searchConsole.opp.noPage') }}</span>
+                </td>
                 <td class="num">{{ formatters.position(row.position) }}</td>
                 <td class="num">{{ formatters.impressions(row.impressions) }}</td>
                 <td class="num">{{ formatters.clicks(row.clicks) }}</td>
                 <td class="num">{{ formatters.ctr(row.ctr) }}</td>
+                <td class="act">
+                  <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn gsc-opp-ai"
+                    :disabled="!row.page?.fileId || assistant.busy"
+                    :title="row.page?.fileId ? $t('searchConsole.opp.ai.striking') : $t('searchConsole.perf.noFile')"
+                    @click="askAssistant('striking', row)"
+                  >
+                    <v-icon icon="mdi-auto-fix" size="16" />
+                  </button>
+                  <button
+                    class="gsc-opp-btn"
+                    :disabled="!row.page?.fileId"
+                    :title="row.page?.fileId ? $t('searchConsole.perf.openFile') : $t('searchConsole.perf.noFile')"
+                    @click="emit('open-file', row.page)"
+                  >
+                    <v-icon icon="mdi-file-document-edit-outline" size="16" />
+                  </button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -173,6 +219,15 @@ function pathOf(row) {
                 <td class="num">−{{ formatters.clicks(row.loss) }}</td>
                 <td class="num">{{ formatters.position(row.position) }}</td>
                 <td class="act">
+                  <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn gsc-opp-ai"
+                    :disabled="!row.fileId || assistant.busy"
+                    :title="row.fileId ? $t('searchConsole.opp.ai.declining') : $t('searchConsole.perf.noFile')"
+                    @click="askAssistant('declining', row)"
+                  >
+                    <v-icon icon="mdi-auto-fix" size="16" />
+                  </button>
                   <button class="gsc-opp-btn" :title="$t('searchConsole.perf.inspect')" @click="emit('inspect', row)">
                     <v-icon icon="mdi-database-search-outline" size="16" />
                   </button>
@@ -200,6 +255,17 @@ function pathOf(row) {
                 <span class="gsc-opp-meta">
                   {{ $t('searchConsole.opp.groupMeta', [formatters.impressions(entry.impressions), formatters.clicks(entry.clicks)]) }}
                 </span>
+                <!-- Vorschlag zur Abgrenzung: Der Assistent liest die Seiten und
+                     schreibt nichts (Stethoskop wie bei der Diagnose im SEO-Bericht). -->
+                <button
+                  v-if="auth.ai.enabled"
+                  class="gsc-opp-btn gsc-opp-ai"
+                  :disabled="!entry.pages.some((p) => p.fileId) || assistant.busy"
+                  :title="entry.pages.some((p) => p.fileId) ? $t('searchConsole.opp.ai.competing') : $t('searchConsole.perf.noFile')"
+                  @click="askAssistant('competing', entry)"
+                >
+                  <v-icon icon="mdi-stethoscope" size="16" />
+                </button>
               </div>
               <table>
                 <tbody>
@@ -284,9 +350,11 @@ tbody tr:hover { background: var(--mint-row-hover); }
 }
 .gsc-opp-btn:hover:not(:disabled) { background: var(--mint-panel-hover); border-color: var(--mint-border); }
 .gsc-opp-btn:disabled { color: #b6b6b3; cursor: default; }
+.gsc-opp-ai:not(:disabled) { color: var(--mint-green); }
 
 .gsc-opp-group { margin-bottom: 10px; }
-.gsc-opp-group-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 4px 0; }
+.gsc-opp-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 4px 0; }
+.gsc-opp-nopage { color: var(--mint-text-muted); }
 .gsc-opp-query { font-weight: 600; font-size: 0.88rem; }
 .gsc-opp-meta, .gsc-opp-legend { font-size: 0.78rem; color: var(--mint-text-muted); }
 .gsc-opp-legend { margin: 4px 0 0; }

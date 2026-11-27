@@ -215,6 +215,31 @@ export const useAssistantStore = defineStore('assistant', {
       }
     },
 
+    // Auftrag aus einer Chancenliste der Search Console: EIN Anlass, EINE Datei.
+    // Seitenbezogen (`target.url`): kind 'ctr' = Titel und Beschreibung,
+    // 'declining' = Inhalt aktualisieren. Auf eine Suchanfrage bezogen
+    // (`target.query`): 'striking' = stärkste Seite ausbauen, 'competing' =
+    // Vorschlag zur Abgrenzung (nur lesend). Wie beim SEO-Fund gehen nur
+    // Kennungen an den Server — Art, Ziel und die Filter der Ansicht; Zahlen und
+    // Suchanfragen schlägt er selbst in den Search-Console-Daten nach.
+    async searchTask(kind, target, filters, locale) {
+      this.batch = null // ein Einzelauftrag löst eine noch offene Reihe ab
+      this.releaseAutoConfirm(true)
+      this.reset()
+      this.open = true
+      this.busy = true
+      try {
+        const data = await api.post('assistantsearch', { ...filters, ...target, kind, locale })
+        this.apply(data)
+        return true
+      } catch (e) {
+        this.noteError(e)
+        return false
+      } finally {
+        this.busy = false
+      }
+    },
+
     // „Nicht mehr fragen": bestätigt die ausstehende Änderung und lässt den
     // Assistenten den REST DIESES AUFTRAGS ohne weitere Rückfragen abarbeiten.
     // Geschrieben wird weiterhin wie bisher (live bzw. je nach Modus) — es

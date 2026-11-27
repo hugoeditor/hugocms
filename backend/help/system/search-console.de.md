@@ -79,6 +79,49 @@ Die Search Console kennt zwei Arten von Properties:
 - **URL-Präfix** (`https://www.example.com/`) umfasst nur Adressen, die genau
   so beginnen.
 
+## KI-Aufträge aus den Chancenlisten
+
+Ist der KI-Assistent eingerichtet, tragen die Einträge der Chancenlisten eine
+Schaltfläche, die den Assistenten mit genau diesem Eintrag beauftragt:
+
+- **Schwache Klickrate** — der Assistent überarbeitet nur Titel und
+  Beschreibung; der Text der Seite bleibt unverändert.
+- **Sinkende Klicks** — der Assistent sucht veraltete Angaben und dünne
+  Abschnitte und aktualisiert sie. Was er nicht sicher wissen kann (Preise,
+  Termine), ändert er nicht, sondern nennt es zur Prüfung.
+- **Suchanfragen kurz vor der ersten Seite** — die Liste nennt je Suchanfrage
+  die Seite, die dafür am häufigsten erscheint. Der Assistent baut diese Seite
+  für die Suchanfrage aus. Geschrieben wird nur diese eine Datei; sinnvolle
+  Verweise von anderen Seiten nennt er als Vorschlag.
+- **Mehrere Seiten für dieselbe Suchanfrage** — das Stethoskop startet eine
+  Untersuchung: Der Assistent liest die beteiligten Seiten und empfiehlt,
+  Schwerpunkte zu trennen, die Seiten zusammenzuführen oder nichts zu ändern.
+  Dabei schreibt er nichts. Mit der Umsetzung können Sie ihn anschließend im
+  selben Gespräch beauftragen.
+
+Es gilt der eingestellte Schreibmodus des Assistenten. Findet er keinen
+sinnvollen Ansatz, schreibt er nichts und begründet das. Die Schaltfläche ist
+ausgegraut, wenn sich zur Adresse keine Quelldatei finden lässt.
+
+## Inhaltslücken
+
+Im Dialog „Suchanfragen dieser Seite" und in der aufgeklappten
+Search-Console-Zeile über dem Editor sind Suchanfragen mit „fehlt im Text"
+gekennzeichnet, wenn mindestens eines ihrer Wörter im Text der Seite nicht
+vorkommt. Google zeigt die Seite dafür an, sie beantwortet die Anfrage aber
+vermutlich nicht.
+
+Der Vergleich ist bewusst grob: Er prüft Wörter, keine Bedeutung. Eine
+Umschreibung im Text erkennt er nicht, und berücksichtigt werden nur
+Suchanfragen mit mindestens 10 Impressionen in 28 Tagen (bei längeren
+Zeiträumen entsprechend mehr).
+
+Mit „Inhaltslücken mit KI schließen" ordnet der Assistent jede dieser
+Suchanfragen ein: Passt sie zum Thema der Seite und fehlt die Antwort, ergänzt
+er einen Abschnitt oder eine kurze Frage-Antwort-Passage. Passt sie nicht,
+schreibt er dazu nichts und nennt sie als mögliches Thema für eine eigene
+Seite.
+
 ## Häufige Fehler
 
 - **„Die Search-Console-API ist … nicht eingeschaltet"** — Schritt 2 unter

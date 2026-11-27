@@ -10,15 +10,20 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api } from '../../api/client'
+import { useAssistantStore } from '../../stores/assistant'
+import { useAuthStore } from '../../stores/auth'
 
 const props = defineProps({
   fileId: { type: String, required: true },
 })
 
 const { locale } = useI18n()
+const assistant = useAssistantStore()
+const auth = useAuthStore()
 
 const stats = ref(null) // Antwort von gscpage oder null
 const queries = ref(null) // Liste oder null (noch nicht geholt)
+const gaps = ref(null) // Zahl der Suchanfragen, die im Text fehlen; null = unbekannt
 const open = ref(false)
 const loadingQueries = ref(false)
 
@@ -27,6 +32,7 @@ watch(
   async (id) => {
     stats.value = null
     queries.value = null
+    gaps.value = null
     open.value = false
     try {
       const data = await api.get('gscpage', { target: id })
@@ -45,12 +51,21 @@ async function toggle() {
   loadingQueries.value = true
   try {
     const data = await api.get('gscpage', { target: id, queries: 1 })
-    if (props.fileId === id) queries.value = data.queries ?? []
+    if (props.fileId === id) {
+      queries.value = data.queries ?? []
+      gaps.value = data.gaps ?? null
+    }
   } catch {
     if (props.fileId === id) queries.value = []
   } finally {
     loadingQueries.value = false
   }
+}
+
+// Inhaltslücken vom Assistenten schließen lassen — fester Rahmen wie die Zeile
+// selbst (28 Tage, ohne Filter). Er liest die GESPEICHERTE Datei.
+function closeGaps() {
+  assistant.searchTask('gaps', { url: stats.value.url }, {}, locale.value)
 }
 
 const intFmt = computed(() => new Intl.NumberFormat(locale.value))
@@ -104,7 +119,12 @@ const fmt = {
         </thead>
         <tbody>
           <tr v-for="q in queries" :key="q.key">
-            <td>{{ q.key }}</td>
+            <td>
+              {{ q.key }}
+              <span v-if="q.missing" class="gsc-pagebar-missing" :title="$t('searchConsole.gaps.missingHint')">
+                {{ $t('searchConsole.gaps.missing') }}
+              </span>
+            </td>
             <td class="num">{{ fmt.int(q.clicks) }}</td>
             <td class="num">{{ fmt.int(q.impressions) }}</td>
             <td class="num">{{ fmt.pct(q.ctr) }}</td>
@@ -112,6 +132,18 @@ const fmt = {
           </tr>
         </tbody>
       </table>
+      <div v-if="queries && gaps > 0" class="gsc-pagebar-gaps">
+        <span>{{ $t('searchConsole.gaps.count', [gaps]) }}</span>
+        <button
+          v-if="auth.ai.enabled"
+          class="gsc-pagebar-btn gsc-pagebar-ai"
+          :disabled="assistant.busy"
+          @click="closeGaps"
+        >
+          <v-icon icon="mdi-auto-fix" size="16" />
+          {{ $t('searchConsole.gaps.close') }}
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -143,7 +175,20 @@ const fmt = {
   color: var(--mint-text);
   cursor: pointer;
 }
-.gsc-pagebar-btn:hover { text-decoration: underline; }
+.gsc-pagebar-btn:hover:not(:disabled) { text-decoration: underline; }
+.gsc-pagebar-btn:disabled { color: #b6b6b3; cursor: default; }
+.gsc-pagebar-ai { gap: 4px; color: var(--mint-green); }
+.gsc-pagebar-gaps { display: flex; align-items: center; gap: 12px; padding-top: 6px; color: var(--mint-text-muted); }
+.gsc-pagebar-missing {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--mint-border);
+  border-radius: 10px;
+  font-size: 0.72rem;
+  color: var(--mint-text-muted);
+  white-space: nowrap;
+  cursor: help;
+}
 
 .gsc-pagebar-detail { padding: 2px 12px 8px; max-height: 240px; overflow-y: auto; }
 .gsc-pagebar-url { color: var(--mint-text-muted); word-break: break-all; margin-bottom: 4px; }

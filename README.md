@@ -1515,6 +1515,7 @@ wird nicht nur die eingegebene Adresse, sondern auch, was ihr ähnlich sieht.
 | `assistantimprove`| POST | `id` (Datei-ID), `locale`?         | **Pro:** KI-Verbesserung einer Datei starten (nutzt `get_file_report`) |
 | `assistantfix`| POST | `runId`, `ruleId`, `url`?, `mode`?, `locale`? | **Pro:** KI-Micro-Auftrag zu genau einem Fund des SEO-Berichts (`mode`: `fix` behebt, `diagnose` erklärt nur) |
 | `assistantfixmany`| POST | `runId`, `issues` (`[{ruleId, url}]`), `locale`?, `autoConfirm`? | **Pro:** gebündelter KI-Auftrag über mehrere Funde EINER Content-Datei (höchstens 25) |
+| `assistantsearch`| POST | `kind`, `url` bzw. `query`, `days`?, `type`?, `device`?, `country`?, `locale`? | **Pro:** KI-Auftrag aus einer Chancenliste der Search Console. Mit `url`: `ctr` (nur Titel und Meta-Description), `declining` (Inhalt auf Aktualität prüfen), `gaps` (Suchanfragen ergänzen, deren Wörter im Text der Seite fehlen). Mit `query`: `striking` (stärkste Seite für die Suchanfrage ausbauen), `competing` (Vorschlag zur Abgrenzung, nur lesend). Kennzahlen und Suchanfragen schlägt der Server selbst nach |
 | `audit`    | POST    | –                                    | **Pro:** SEO-Check-Lauf ausführen (Bericht)            |
 | `auditlist`| GET     | –                                    | **Pro:** gespeicherte Läufe auflisten                  |
 | `auditget` | GET     | `id`                                 | **Pro:** vollständiger Bericht eines Laufs             |

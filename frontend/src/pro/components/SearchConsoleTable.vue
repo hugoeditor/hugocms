@@ -107,7 +107,12 @@ function sortIcon(column) {
             <a v-if="kind === 'page'" :href="row.key" target="_blank" rel="noopener noreferrer" :title="row.key">
               {{ text(row) }}
             </a>
-            <template v-else>{{ row.key }}</template>
+            <template v-else>
+              {{ row.key }}
+              <span v-if="row.missing" class="gsc-missing" :title="$t('searchConsole.gaps.missingHint')">
+                {{ $t('searchConsole.gaps.missing') }}
+              </span>
+            </template>
           </td>
           <td v-for="c in COLUMNS" :key="c" class="gsc-col-num">{{ formatters[c](row[c]) }}</td>
           <td v-if="kind === 'page' && !plain" class="gsc-col-act">
@@ -187,6 +192,17 @@ th button:hover { color: var(--mint-text); }
 tbody tr:hover { background: var(--mint-row-hover); }
 
 .gsc-col-key { text-align: left; word-break: break-word; }
+.gsc-missing {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--mint-border);
+  border-radius: 10px;
+  font-size: 0.72rem;
+  color: var(--mint-text-muted);
+  white-space: nowrap;
+  cursor: help;
+}
 .gsc-col-key a { color: inherit; text-decoration: none; }
 .gsc-col-key a:hover { text-decoration: underline; }
 /* Zahlen rechtsbündig und mit gleich breiten Ziffern — so stehen die Stellen untereinander. */

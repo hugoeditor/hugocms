@@ -7,6 +7,8 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFilesStore } from '../../stores/files'
 import { useSearchConsoleStore } from '../stores/searchConsole'
+import { useAssistantStore } from '../../stores/assistant'
+import { useAuthStore } from '../../stores/auth'
 import { errorText } from '../../i18n/apiMessage'
 import { countryName } from '../util/countryCodes'
 import SearchConsoleChart from './SearchConsoleChart.vue'
@@ -161,6 +163,17 @@ async function inspectRow(row) {
   table.value = 'inspect'
   await nextTick()
   inspector.value?.run(row.key)
+}
+
+// Inhaltslücken der Seite im Dialog vom Assistenten schließen lassen. Der Server
+// ermittelt die fehlenden Suchanfragen selbst neu (gleiche Filter); der Dialog
+// schließt, damit das Assistenten-Fenster frei liegt.
+const assistant = useAssistantStore()
+const auth = useAuthStore()
+function closeGaps() {
+  const page = gsc.detail.page
+  detailOpen.value = false
+  assistant.searchTask('gaps', { url: page }, gsc.filters, locale.value)
 }
 
 async function showQueries(row) {
@@ -385,6 +398,23 @@ async function showQueries(row) {
             :formatters="formatters"
           />
         </v-card-text>
+        <!-- Inhaltslücken: Suchanfragen, deren Wörter im Text der Seite fehlen. -->
+        <v-card-actions v-if="!gsc.detail.loading && gsc.detail.gaps !== null" class="gsc-detail-gaps">
+          <span v-if="gsc.detail.gaps > 0">{{ $t('searchConsole.gaps.count', [gsc.detail.gaps]) }}</span>
+          <span v-else>{{ $t('searchConsole.gaps.none') }}</span>
+          <v-spacer />
+          <v-btn
+            v-if="auth.ai.enabled && gsc.detail.gaps > 0 && gsc.detail.fileId"
+            variant="tonal"
+            color="primary"
+            size="small"
+            prepend-icon="mdi-auto-fix"
+            :disabled="assistant.busy"
+            @click="closeGaps"
+          >
+            {{ $t('searchConsole.gaps.close') }}
+          </v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
   </div>
@@ -532,4 +562,5 @@ async function showQueries(row) {
 .gsc-detail-title { display: flex; align-items: center; font-size: 1rem; }
 .gsc-detail-url { word-break: break-all; white-space: normal; }
 .gsc-detail-loading { display: flex; justify-content: center; padding: 24px 0; }
+.gsc-detail-gaps { padding: 8px 24px 16px; font-size: 0.85rem; color: var(--mint-text-muted); }
 </style>

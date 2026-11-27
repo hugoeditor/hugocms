@@ -77,6 +77,45 @@ Search Console knows two kinds of properties:
 - **URL prefix** (`https://www.example.com/`) covers only addresses that start
   exactly like that.
 
+## AI tasks from the opportunity lists
+
+If the AI assistant is set up, the entries of the opportunity lists carry a
+button that gives the assistant a task for exactly this entry:
+
+- **Weak click-through rate** — the assistant reworks only title and
+  description; the body of the page stays unchanged.
+- **Declining clicks** — the assistant looks for outdated statements and thin
+  sections and updates them. What it cannot know for certain (prices, dates) it
+  does not change but lists for checking.
+- **Queries just short of the first page** — for each query the list names the
+  page shown most often for it. The assistant expands this page for the query.
+  Only this one file is written; useful links from other pages are named as
+  suggestions.
+- **Several pages for the same query** — the stethoscope starts an
+  examination: the assistant reads the pages involved and recommends
+  separating their focus, merging them or changing nothing. It writes nothing.
+  You can then ask it in the same conversation to carry out the proposal.
+
+The assistant's configured write mode applies. If it finds no sensible
+approach, it writes nothing and says why. The button is greyed out when no
+source file can be found for the address.
+
+## Content gaps
+
+In the dialog "Queries of this page" and in the expanded Search Console line
+above the editor, queries are marked "not in text" when at least one of their
+words does not occur in the text of the page. Google shows the page for them,
+but the page probably does not answer the query.
+
+The comparison is deliberately rough: it checks words, not meaning. It does
+not recognise a paraphrase in the text, and it only considers queries with at
+least 10 impressions in 28 days (correspondingly more for longer periods).
+
+With "Close content gaps with AI" the assistant classifies each of these
+queries: if it fits the topic of the page and the answer is missing, it adds a
+section or a short question-and-answer passage. If it does not fit, it writes
+nothing for it and names it as a possible topic for a page of its own.
+
 ## Common errors
 
 - **“The Search Console API is not enabled …”** — step 2 under “Create the

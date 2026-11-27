@@ -30,7 +30,9 @@ export const useSearchConsoleStore = defineStore('searchConsole', {
     countries: [], // [{ key, clicks }] für das Länderfeld
     perfLoading: false,
     // Suchanfragen EINER Seite (Detailansicht).
-    detail: { page: '', rows: [], truncated: false, loading: false },
+    // gaps: Zahl der Suchanfragen, die im Text der Seite fehlen (null = nicht
+    // ermittelbar, etwa ohne Quelldatei); fileId: Quelldatei der Seite.
+    detail: { page: '', rows: [], truncated: false, loading: false, gaps: null, fileId: null },
     // URL-Prüfung: zuletzt geprüfte Adresse samt Ergebnis.
     inspect: { url: '', result: null, loading: false },
     // Chancenlisten zu den aktuellen Filtern (null = noch nicht geladen).
@@ -161,11 +163,18 @@ export const useSearchConsoleStore = defineStore('searchConsole', {
 
     // Suchanfragen einer einzelnen Seite, mit denselben Filtern.
     async fetchPageQueries(page) {
-      this.detail = { page, rows: [], truncated: false, loading: true }
+      this.detail = { page, rows: [], truncated: false, loading: true, gaps: null, fileId: null }
       try {
         const data = await api.get('gscperformance', { ...this.filters, view: 'pagequeries', page })
         if (this.detail.page !== page) return
-        this.detail = { page, rows: markRaw(data.rows ?? []), truncated: !!data.truncated, loading: false }
+        this.detail = {
+          page,
+          rows: markRaw(data.rows ?? []),
+          truncated: !!data.truncated,
+          loading: false,
+          gaps: data.gaps ?? null,
+          fileId: data.fileId ?? null,
+        }
       } catch (e) {
         if (this.detail.page === page) this.detail.loading = false
         throw e
