@@ -23,6 +23,11 @@ const props = defineProps({
   // AuditView — sie baut daraus die Sammelaktionen; hier werden nur die
   // Kästchen daraus abgeleitet und Änderungen nach oben gemeldet.
   selected: { type: Array, default: () => [] },
+  // Reichweite aus der Search Console (optional): Funktion Fund → [Klicks,
+  // Impressionen] oder null. Ohne angebundene Search Console null — dann
+  // erscheint die Angabe nirgends.
+  reachOf: { type: Function, default: null },
+  reachDays: { type: Number, default: 28 },
 })
 const emit = defineEmits([
   'open-source',
@@ -34,7 +39,14 @@ const emit = defineEmits([
   'update:selected',
 ])
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// Klicks der Seite eines Fundes als Text, oder null ohne Daten.
+const intFmt = computed(() => new Intl.NumberFormat(locale.value))
+function reach(issue) {
+  const entry = props.reachOf?.(issue)
+  return entry ? { clicks: intFmt.value.format(entry[0]), impressions: intFmt.value.format(entry[1]) } : null
+}
 
 function ruleMessage(issue) {
   return t('audit.rules.' + issue.ruleId.replaceAll('.', '_'), issue.params || [])
@@ -253,6 +265,11 @@ function showMore() {
               <code>{{ row.issue.url }}</code>
             </a>
             <span
+              v-if="reach(row.issue)"
+              class="audit-reach"
+              :title="$t('audit.reachHint', [reachDays, reach(row.issue).clicks, reach(row.issue).impressions])"
+            >{{ $t('audit.reachClicks', [reach(row.issue).clicks]) }}</span>
+            <span
               v-else-if="row.issue.sourceFile"
               class="audit-src"
               :class="{ 'col-url-clickable': row.issue.fileId }"
@@ -392,6 +409,11 @@ function showMore() {
               >
                 <code>{{ issue.url }}</code>
               </a>
+              <span
+                v-if="reach(issue)"
+                class="audit-reach"
+                :title="$t('audit.reachHint', [reachDays, reach(issue).clicks, reach(issue).impressions])"
+              >{{ $t('audit.reachClicks', [reach(issue).clicks]) }}</span>
               <span v-else>—</span>
             </td>
             <td class="col-act">
@@ -543,6 +565,16 @@ function showMore() {
 }
 /* URL-Link: öffnet die veröffentlichte Webseite in einem neuen Tab. */
 .audit-url-link { text-decoration: none; }
+/* Reichweite der Seite (Search Console) — zurückhaltend neben der Adresse. */
+.audit-reach {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--mint-border);
+  border-radius: 10px;
+  font-size: 0.72rem;
+  color: var(--mint-text-muted);
+  white-space: nowrap;
+}
 .audit-url-link:hover code {
   color: var(--mint-green);
   text-decoration: underline;

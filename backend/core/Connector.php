@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace HugoCMS\FileManager;
 
 use HugoCMS\FileManager\Pro\Audit\AuditService;
+use HugoCMS\FileManager\Pro\SearchConsoleClient;
 use HugoCMS\FileManager\Pro\SeoSuccessClient;
 use HugoCMS\FileManager\SourceGuesser;
 use HugoCMS\FileManager\Auth\AuthInterface;
@@ -107,10 +108,15 @@ final class Connector
      * sowie der (globale) Google-Schlüssel für den PageSpeed-Check.
      * serviceKey/serviceUrl = null → seo-success-Funktionen aus.
      * pagespeedKey = null → PageSpeed ohne eigenen Schlüssel (kleines Kontingent).
+     * gscClientEmail/gscPrivateKey = null → Search Console nicht eingerichtet
+     * (Google-Dienstkonto; beide Angaben gehören zusammen).
      *
-     * @var array{serviceKey: ?string, serviceUrl: ?string, pagespeedKey: ?string}
+     * @var array{serviceKey: ?string, serviceUrl: ?string, pagespeedKey: ?string, gscClientEmail: ?string, gscPrivateKey: ?string}
      */
-    private array $services = ['serviceKey' => null, 'serviceUrl' => null, 'pagespeedKey' => null];
+    private array $services = [
+        'serviceKey' => null, 'serviceUrl' => null, 'pagespeedKey' => null,
+        'gscClientEmail' => null, 'gscPrivateKey' => null,
+    ];
 
     /**
      * Zu messende Live-Adresse des PageSpeed-Checks — PRO WEBSEITE, daher aus der
@@ -127,6 +133,14 @@ final class Connector
      * der Hugo-baseURL erkannte Adresse vor. Beim Start wird der Wert geschrieben.
      */
     private ?string $liveAnalysisUrl = null;
+
+    /**
+     * Search-Console-Property DIESER WEBSEITE aus der Mount-Konfiguration
+     * ([search_console] property) — „sc-domain:…" oder eine URL-Präfix-Adresse.
+     * null → noch keine zugeordnet; das Panel bietet dann die Auswahl an. Das
+     * Dienstkonto selbst ist global ({@see $services}).
+     */
+    private ?string $searchConsoleProperty = null;
 
     /**
      * Globale [user]-Vorgaben aus der hugocms.ini (Sitzungsdauer, Inhaltsbreite,
@@ -471,6 +485,8 @@ final class Connector
         $this->pagespeedUrl = $config['pagespeed'];
         // Gespeicherte Live-Analyse-Adresse dieser Webseite (falls schon gesetzt).
         $this->liveAnalysisUrl = $config['liveAnalysis'];
+        // Zugeordnete Search-Console-Property dieser Webseite (falls schon gewählt).
+        $this->searchConsoleProperty = $config['searchConsole'];
         // Ausschlüsse des SEO-Berichts NUR für diese Webseite; sie ergänzen die
         // globalen aus der hugocms.ini (siehe auditStore).
         $this->seoReportSite = $config['seoReport'];
@@ -582,6 +598,14 @@ final class Connector
                 'liveanalyzelatest' => $this->cmdLiveAnalyzeLatest(),
                 'liveanalyzehistory' => $this->cmdLiveAnalyzeHistory($request),
                 'liveanalyzeexport' => $this->cmdLiveAnalyzeExport($request),
+                'gscsites' => $this->cmdGscSites(),
+                'gscproperty' => $this->cmdGscProperty($request),
+                'gscperformance' => $this->cmdGscPerformance($request),
+                'gscinspect' => $this->cmdGscInspect($request),
+                'gscsitemaps' => $this->cmdGscSitemaps(),
+                'gscopportunities' => $this->cmdGscOpportunities($request),
+                'gscpage' => $this->cmdGscPage($request),
+                'gscpagemap' => $this->cmdGscPageMap(),
                 'config' => $this->cmdConfig(),
                 'reconfigure' => $this->cmdReconfigure($request),
                 'mountadmin' => $this->cmdMountAdmin(),
@@ -845,6 +869,13 @@ final class Connector
                 && $this->services['serviceUrl'] !== null,
             // Gespeicherte Live-Analyse-Adresse dieser Webseite (eigene Sektion).
             'liveAnalysisUrl' => $this->liveAnalysisUrl ?? '',
+            // Search Console (Pro): Pro-Lizenz, Hugo-Projekt und ein global
+            // hinterlegtes Google-Dienstkonto. Die Property ist — wie die
+            // PageSpeed-Adresse — KEIN Freischalt-Merkmal: Sie wird im Panel
+            // gewählt (nur Administratoren, siehe cmdGscProperty).
+            'searchConsole' => $this->hugo !== null && $this->license()->isPro()
+                && $this->services['gscClientEmail'] !== null,
+            'searchConsoleProperty' => $this->searchConsoleProperty ?? '',
             // Aus der Hugo-baseURL erkannte Adresse — gemeinsame Vorbelegung für
             // PageSpeed UND Live-Analyse (Eigenschaft der Webseite, nicht der Prüfung).
             'siteUrlDetected' => $baseUrl ?? '',
@@ -891,7 +922,8 @@ final class Connector
      *
      * Werte in `blockers`: 'pro' (keine gültige Lizenz für diese Domain),
      * 'project' (kein Hugo-Projekt konfiguriert), 'aiKey' (kein [ai] api_key),
-     * 'service' (Dienst für Live-Analyse/Spracheingabe nicht konfiguriert).
+     * 'service' (Dienst für Live-Analyse/Spracheingabe nicht konfiguriert),
+     * 'gsc' (kein Google-Dienstkonto für die Search Console hinterlegt).
      *
      * @return array<string, array{available: bool, blockers: list<string>}>
      */
@@ -911,6 +943,7 @@ final class Connector
             'auditContent' => ['pro' => $pro, 'project' => $project, 'aiKey' => $aiKey],
             'pagespeed' => ['pro' => $pro, 'project' => $project],
             'liveAnalysis' => ['pro' => $pro, 'project' => $project, 'service' => $service],
+            'searchConsole' => ['pro' => $pro, 'project' => $project, 'gsc' => $this->services['gscClientEmail'] !== null],
             'speech' => ['pro' => $pro, 'service' => $service],
         ];
 
@@ -3304,6 +3337,14 @@ final class Connector
             // dagegen pro Webseite in der Mount-Konfiguration und wird im Panel
             // gesetzt, nicht hier.
             'pagespeedConfigured' => trim((string) ($raw['services']['pagespeed_key'] ?? '')) !== '',
+            // Search Console: ob ein Google-Dienstkonto hinterlegt ist, und
+            // dessen Adresse — sie ist kein Geheimnis, der Administrator muss
+            // sie in der Search Console als Nutzer eintragen. Der private
+            // Schlüssel wird NIE zurückgegeben, auch nicht an Administratoren:
+            // Er lässt sich nur durch Einfügen einer neuen Schlüsseldatei ersetzen.
+            'gscConfigured' => trim((string) ($raw['services']['gsc_client_email'] ?? '')) !== ''
+                && trim((string) ($raw['services']['gsc_private_key'] ?? '')) !== '',
+            'gscClientEmail' => trim((string) ($raw['services']['gsc_client_email'] ?? '')),
             // E-Mail-Versand (Gesundheitscheck): alle Werte; das Passwort selbst
             // nur für Administratoren, mailPassConfigured für alle.
             'mailHost'           => $raw['mail']['smtp_host'] ?? '',
@@ -3436,6 +3477,25 @@ final class Connector
         }
         if ($pagespeedKey !== '') {
             $servicesSection['pagespeed_key'] = $pagespeedKey;
+        }
+
+        // Search Console: Google-Dienstkonto. Eingefügt wird die JSON-
+        // Schlüsseldatei; übernommen werden daraus nur Adresse und privater
+        // Schlüssel (einzeilig, siehe SearchConsoleClient::parseKeyFile). Leeres
+        // Feld = unverändert; `gscRemove` entfernt den Zugang ausdrücklich.
+        $gscKeyFile = trim((string) ($request['gscKeyFile'] ?? ''));
+        $gscEmail = trim((string) ($existingServices['gsc_client_email'] ?? ''));
+        $gscKey = trim((string) ($existingServices['gsc_private_key'] ?? ''));
+        if ($gscKeyFile !== '') {
+            $parsed = SearchConsoleClient::parseKeyFile($gscKeyFile);
+            $gscEmail = $parsed['clientEmail'];
+            $gscKey = $parsed['privateKey'];
+        } elseif (filter_var($request['gscRemove'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            $gscEmail = $gscKey = '';
+        }
+        if ($gscEmail !== '' && $gscKey !== '') {
+            $servicesSection['gsc_client_email'] = $gscEmail;
+            $servicesSection['gsc_private_key'] = $gscKey;
         }
 
         // E-Mail-Versand (Gesundheitscheck). Das SMTP-Passwort ist ein Geheimnis:
@@ -4406,6 +4466,13 @@ final class Connector
                     'configured' => $this->services['pagespeedKey'] !== null,
                     'verifiable' => false,
                 ],
+                // Search Console: Dienstkonto-Adresse und die dieser Webseite
+                // zugeordnete Property (beides keine Geheimnisse).
+                'gsc' => [
+                    'configured' => $this->services['gscClientEmail'] !== null,
+                    'account' => $this->services['gscClientEmail'],
+                    'property' => $this->searchConsoleProperty,
+                ],
                 'mail' => [
                     'configured' => (bool) $this->mail['configured'],
                     'host' => $this->mail['host'],
@@ -4648,6 +4715,13 @@ final class Connector
             'mail' => $this->probe(
                 (bool) $this->mail['configured'],
                 fn () => $this->buildMailer()->verify(),
+            ),
+            // Search Console: Anmeldung des Dienstkontos und Zahl der
+            // erreichbaren Properties. Das Auflisten verbraucht nichts —
+            // anders als PageSpeed ist der Zugang daher folgenlos prüfbar.
+            'gsc' => $this->probe(
+                $this->services['gscClientEmail'] !== null,
+                fn (): array => ['properties' => count($this->searchConsoleClient()->listSites())],
             ),
         ];
     }

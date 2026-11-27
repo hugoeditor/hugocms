@@ -28,10 +28,12 @@ final class AuditMailReport
     private const int MAX_ISSUES = 50;
 
     /**
-     * @param array<string, mixed> $report Bericht aus {@see AuditRunner::run()}
+     * @param array<string, mixed>  $report        Bericht aus {@see AuditRunner::run()}
+     * @param ?array<string, mixed> $searchConsole Kennzahlen der Search Console
+     *        ({range, totals, previous}) oder null — dann entfällt der Abschnitt
      * @return array{0: string, 1: string} [Betreff, Rumpf]
      */
-    public static function format(array $report, string $helpDir, string $locale, string $host): array
+    public static function format(array $report, string $helpDir, string $locale, string $host, ?array $searchConsole = null): array
     {
         $summary = is_array($report['summary'] ?? null) ? $report['summary'] : [];
         $errors = (int) ($summary['error'] ?? 0);
@@ -100,11 +102,47 @@ final class AuditMailReport
             }
         }
 
+        if ($searchConsole !== null) {
+            array_push($lines, '', ...self::formatSearchConsole($searchConsole));
+        }
+
         $lines[] = '';
         $lines[] = str_repeat('-', 60);
         $lines[] = 'Diese Nachricht wurde automatisch vom HugoCMS-Gesundheitscheck erzeugt.';
 
         return [$subject, implode("\n", $lines)];
+    }
+
+    /**
+     * Abschnitt „Google-Suche": die vier Kennzahlen der letzten 28 Tage, jeweils
+     * mit dem Wert des gleich langen Vorzeitraums. Bewusst nur Zahlen, keine
+     * Wertung — ob ein Rückgang ein Problem ist, hängt von der Jahreszeit und
+     * vom Anlass ab.
+     *
+     * @param array<string, mixed> $sc
+     * @return list<string>
+     */
+    private static function formatSearchConsole(array $sc): array
+    {
+        $now = is_array($sc['totals'] ?? null) ? $sc['totals'] : [];
+        $before = is_array($sc['previous'] ?? null) ? $sc['previous'] : [];
+        $int = static fn (mixed $v): string => $v === null ? '—' : number_format((float) $v, 0, ',', '.');
+        $pct = static fn (mixed $v): string => $v === null ? '—' : number_format((float) $v * 100, 1, ',', '.') . ' %';
+        $dec = static fn (mixed $v): string => $v === null ? '—' : number_format((float) $v, 1, ',', '.');
+        $row = static fn (string $label, string $a, string $b): string => sprintf('%s %s  (Vorzeitraum: %s)', str_pad($label, 17), $a, $b);
+
+        return [
+            sprintf(
+                'Google-Suche, %s bis %s',
+                (string) ($sc['range']['start'] ?? '—'),
+                (string) ($sc['range']['end'] ?? '—'),
+            ),
+            str_repeat('-', 60),
+            $row('Klicks:', $int($now['clicks'] ?? null), $int($before['clicks'] ?? null)),
+            $row('Impressionen:', $int($now['impressions'] ?? null), $int($before['impressions'] ?? null)),
+            $row('Klickrate:', $pct($now['ctr'] ?? null), $pct($before['ctr'] ?? null)),
+            $row('Position:', $dec($now['position'] ?? null), $dec($before['position'] ?? null)),
+        ];
     }
 
     /**

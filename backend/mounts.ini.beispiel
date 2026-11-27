@@ -102,6 +102,17 @@ label = Alle Dateien
 ;[live_analysis]
 ;url = "https://example.com/"
 
+; Reservierte Sektion [search_console] (KEIN Mount): Property DIESER Webseite in
+; der Google Search Console (Pro). Wird von einem Administrator im
+; Search-Console-Panel aus den Properties des Dienstkontos gewählt und
+; automatisch geschrieben — ein manueller Eintrag ist nicht nötig. Das
+; Dienstkonto selbst steht zentral in der hugocms.ini ([services] gsc_*).
+;   property   Domain-Property („sc-domain:example.com“) oder URL-Präfix-
+;              Property („https://www.example.com/“) — genau so, wie Google
+;              sie führt.
+;[search_console]
+;property = "sc-domain:example.com"
+
 ; Reservierte Sektion [seo_report] (KEIN Mount): zusätzliche Ausschlüsse des
 ; SEO-Berichts (Pro) NUR für DIESE Webseite — für Verzeichnisse und Dateien, die
 ; es nur hier gibt. Die Ausschlüsse sind gestaffelt und ERGÄNZEN einander:

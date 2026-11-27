@@ -511,8 +511,15 @@ final class Config
      *                      Global, da ein Google-Konto genügt; die zu messende
      *                      Live-Adresse steht dagegen PRO PROJEKT in der
      *                      Mount-Konfiguration ([pagespeed] url, siehe MountConfig).
+     *   gsc_client_email   Adresse des Google-Dienstkontos für die Search Console.
+     *   gsc_private_key    Privater Schlüssel des Dienstkontos (Geheimnis) als
+     *                      einzeilige Base64-Folge ohne PEM-Rahmen — so, wie ihn
+     *                      das Konfigurationsformular aus der JSON-Schlüsseldatei
+     *                      übernimmt. Nur BEIDE Angaben zusammen ergeben einen
+     *                      Zugang. Global; die Property steht PRO PROJEKT in der
+     *                      Mount-Konfiguration ([search_console] property).
      *
-     * @return array{serviceKey: ?string, serviceUrl: ?string, pagespeedKey: ?string}
+     * @return array{serviceKey: ?string, serviceUrl: ?string, pagespeedKey: ?string, gscClientEmail: ?string, gscPrivateKey: ?string}
      */
     private static function servicesSection(mixed $section): array
     {
@@ -523,11 +530,17 @@ final class Config
         $serviceKey = trim((string) ($section['service_key'] ?? $section['speech_key'] ?? ''));
         $serviceUrl = trim((string) ($section['service_url'] ?? $section['speech_url'] ?? ''));
         $pagespeedKey = trim((string) ($section['pagespeed_key'] ?? ''));
+        $gscClientEmail = trim((string) ($section['gsc_client_email'] ?? ''));
+        $gscPrivateKey = trim((string) ($section['gsc_private_key'] ?? ''));
+        // Ein halber Zugang ist keiner — dann gilt die Search Console als nicht eingerichtet.
+        $gsc = $gscClientEmail !== '' && $gscPrivateKey !== '';
 
         return [
             'serviceKey' => $serviceKey === '' ? null : $serviceKey,
             'serviceUrl' => $serviceUrl === '' ? null : $serviceUrl,
             'pagespeedKey' => $pagespeedKey === '' ? null : $pagespeedKey,
+            'gscClientEmail' => $gsc ? $gscClientEmail : null,
+            'gscPrivateKey' => $gsc ? $gscPrivateKey : null,
         ];
     }
 

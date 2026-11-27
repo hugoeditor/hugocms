@@ -42,6 +42,7 @@ const KEY_ROWS = [
   { id: 'ai', icon: 'mdi-creation', pro: false },
   { id: 'service', icon: 'mdi-chart-line', pro: true },
   { id: 'pagespeed', icon: 'mdi-speedometer', pro: true },
+  { id: 'gsc', icon: 'mdi-google', pro: true },
   { id: 'mail', icon: 'mdi-email-outline', pro: true },
 ]
 
@@ -672,12 +673,24 @@ async function runUpdate(scope) {
                     {{ $t('status.keys.mailTarget', [keys.mail.host, keys.mail.to]) }}
                   </template>
                   <template v-else-if="row.id === 'service'">{{ keys.service.url }}</template>
+                  <template v-else-if="row.id === 'gsc'">
+                    {{ keys.gsc.property
+                      ? $t('status.keys.gscProperty', [keys.gsc.account, keys.gsc.property])
+                      : $t('status.keys.gscNoProperty', [keys.gsc.account]) }}
+                  </template>
                   <template v-else>{{ $t('status.keys.present') }}</template>
                 </div>
                 <!-- Ergebnis der Netzprüfung, sobald eine gelaufen ist -->
                 <div v-if="checkState(row.id)" class="st-row-check" :class="`text-${checkState(row.id).color}`">
                   <v-icon :icon="checkState(row.id).icon" size="14" />
                   {{ checkState(row.id).text }}
+                </div>
+                <!-- Search Console: Zahl der Properties, die das Dienstkonto erreicht -->
+                <div
+                  v-if="row.id === 'gsc' && store.checks?.gsc?.status === 'ok'"
+                  class="st-row-check text-medium-emphasis"
+                >
+                  {{ $t('status.keys.gscProperties', [store.checks.gsc.info?.properties ?? 0]) }}
                 </div>
                 <!-- Kontingent des Dienstes — erst nach einer Prüfung bekannt,
                      denn nur die Antwort auf /v1/verify trägt die Zahlen. -->

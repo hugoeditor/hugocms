@@ -49,6 +49,18 @@ final class Sitemap
     }
 
     /**
+     * Dateiname der lokalen Sitemap im public/-Wurzelverzeichnis (sitemap.xml
+     * oder sitemapindex.xml), oder null, wenn keine existiert. Für den Abgleich
+     * mit den bei der Search Console eingereichten Sitemaps.
+     */
+    public static function fileName(string $publicDir): ?string
+    {
+        $file = self::firstFile($publicDir);
+
+        return $file === null ? null : basename($file);
+    }
+
+    /**
      * Alle in der Sitemap verzeichneten Seiten als normalisierte interne
      * Request-Pfade (mit führendem /). Leer, wenn keine Sitemap existiert oder
      * sie keine (auflösbaren) Einträge enthält.

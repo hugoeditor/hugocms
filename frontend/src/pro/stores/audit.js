@@ -6,6 +6,15 @@ import { api } from '../../api/client'
 // Befehle des Connectors an. Ein Lauf analysiert den gebauten public/-Ordner
 // und die Hugo-Quellen und liefert einen Bericht mit Funden je Kategorie und
 // Schweregrad. Die Berichte werden serverseitig als Verlauf vorgehalten.
+// Reichweite der Seite eines Fundes aus der Zuordnung der Search Console.
+// Die Schlüssel sind Pfade ohne abschließenden Schrägstrich (die Startseite
+// „/"); Funde ohne Adresse (reine Quelldatei-Funde) haben keine Reichweite.
+function reachEntry(reach, issue) {
+  if (!reach || !issue.url) return null
+  const path = String(issue.url).split(/[?#]/)[0]
+  return reach[path === '/' ? '/' : path.replace(/\/+$/, '')] ?? null
+}
+
 export const useAuditStore = defineStore('audit', {
   state: () => ({
     runs: [], // Metadaten gespeicherter Läufe (neueste zuerst)
@@ -18,6 +27,13 @@ export const useAuditStore = defineStore('audit', {
     // Liste mit (siehe filteredIssues).
     severityFilter: 'all',
     categoryFilter: 'all', // 'all' | <Kategorie>
+    // Reichweite je Seitenpfad aus der Search Console (Pro, optional):
+    // { '/pfad': [Klicks, Impressionen] } der letzten 28 Tage — oder null, wenn
+    // keine Search Console angebunden ist bzw. der Abruf scheiterte.
+    reach: null,
+    reachDays: 28,
+    // Innerhalb eines Schweregrads nach Klicks der betroffenen Seite ordnen.
+    sortByReach: false,
     // PageSpeed-Check (Pro, eigener Reiter). Misst die konfigurierte Live-Adresse
     // über Google PageSpeed Insights. Je Strategie wird das jüngste Ergebnis
     // vorgehalten (kein Verlauf); der Umschalter wählt, welches angezeigt wird.
@@ -53,6 +69,10 @@ export const useAuditStore = defineStore('audit', {
       // sich auch nicht mehr zurücknehmen.
       const key = (i) => (i.ignored ? 100 : (rank[i.severity] ?? 99))
       const onlyIgnored = state.severityFilter === 'ignored'
+      // Reichweite als zweites Sortiermerkmal: Der Schweregrad bleibt führend,
+      // darunter stehen die Funde viel besuchter Seiten oben.
+      const byReach = state.sortByReach && !!state.reach
+      const clicksOf = (i) => reachEntry(state.reach, i)?.[0] ?? -1
       return issues
         .filter(
           (i) =>
@@ -61,11 +81,26 @@ export const useAuditStore = defineStore('audit', {
               : state.severityFilter === 'all' || i.severity === state.severityFilter) &&
             (state.categoryFilter === 'all' || i.category === state.categoryFilter),
         )
-        .sort((a, b) => key(a) - key(b))
+        .sort((a, b) => key(a) - key(b) || (byReach ? clicksOf(b) - clicksOf(a) : 0))
     },
+
+    // Klicks und Impressionen der Seite eines Fundes, oder null ohne Daten.
+    reachOf: (state) => (issue) => reachEntry(state.reach, issue),
   },
 
   actions: {
+    // Reichweite der Seiten aus der Search Console laden. Reine Zugabe zum
+    // Bericht: Scheitert der Abruf, bleibt `reach` null und der Bericht wie er war.
+    async fetchReach() {
+      try {
+        const data = await api.get('gscpagemap')
+        this.reach = markRaw(data.pages ?? {})
+        this.reachDays = data.range?.days ?? 28
+      } catch {
+        this.reach = null
+      }
+    },
+
     // Funde dauerhaft ignorieren oder wieder aufnehmen. Die Vormerkung gilt je
     // Webseite und überlebt neue Läufe; der Server liefert den neu gerechneten
     // Bericht gleich zurück (Zusammenfassung und Kategoriezähler ohne die

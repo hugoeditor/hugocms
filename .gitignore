@@ -30,6 +30,7 @@ backend/var/audit-content/
 backend/var/review/
 backend/var/pagespeed/
 backend/var/analyze/
+backend/var/searchconsole/
 backend/var/cron/
 backend/var/build/
 backend/var/shop/

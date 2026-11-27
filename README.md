@@ -45,6 +45,7 @@ hugocms-2026/                     # Quell-Repo (Entwicklung)
 │   │   │   ├── GitService.php        # Git-Versionierung
 │   │   │   ├── ChangelogService.php  # Änderungsprotokoll (content/changelog.md)
 │   │   │   ├── PageSpeedClient.php / SeoSuccessClient.php  # externe Dienste
+│   │   │   ├── SearchConsoleClient.php  # Google Search Console (Dienstkonto, JWT über OpenSSL)
 │   │   │   ├── Audit/                # SEO-Check & Content-Qualität
 │   │   │   │   ├── AuditService.php      # SEO-Check-Läufe (Bericht je Webseite)
 │   │   │   │   ├── AuditRunner.php       # gebautes public/ parsen & Regeln prüfen
@@ -176,7 +177,8 @@ write_mode = confirm          ; readonly | confirm | auto (Standard: confirm)
 
 Jede `[Sektion]` ist ein Mount (Sektionsname = interne ID) — mit Ausnahme der
 reservierten Sektionen `[hugo]`, `[license]`, `[pagespeed]`, `[live_analysis]`,
-`[seo_report]`, `[improve]`, `[cron]`, `[git]`, `[shop]` und `[images]`, die
+`[search_console]`, `[seo_report]`, `[improve]`, `[cron]`, `[git]`, `[shop]` und
+`[images]`, die
 Einstellungen dieser Webseite tragen (siehe `backend/mounts.ini.beispiel`).
 Felder: `path` (Pflicht), `label`, `permissions`, `accept`, `readonly`.
 Relative Pfade gelten relativ zur Mount-Datei. Sektions- und Schlüsselnamen sind englisch

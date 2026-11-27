@@ -18,6 +18,7 @@ import AuditIssueTable from './AuditIssueTable.vue'
 import AuditContentList from './AuditContentList.vue'
 import PageSpeedPanel from './PageSpeedPanel.vue'
 import LiveAnalysisPanel from './LiveAnalysisPanel.vue'
+import SearchConsolePanel from './SearchConsolePanel.vue'
 import ProGate from '../../components/ProGate.vue'
 
 // Die Lizenzaktivierung liegt in App.vue (LicenseDialog) — von hier angestoßen.
@@ -36,7 +37,8 @@ const confirm = useConfirm()
 // nicht ansieht, ob es der letzte Lauf ist oder ein alter Stand.
 const error = ref(null)
 
-// Reiter: SEO-Bericht (Standard), LLM-Content-Qualität, PageSpeed, Live-Analyse.
+// Reiter: SEO-Bericht (Standard), LLM-Content-Qualität, PageSpeed, Live-Analyse,
+// Search Console.
 // Alle bleiben sichtbar, auch ohne Freischaltung — der Inhalt zeigt dann den
 // Pro-Hinweis statt der Ansicht.
 const tab = ref('report')
@@ -47,6 +49,7 @@ const lockedTab = computed(() => {
   if (tab.value === 'content' && !auth.auditContent) return 'auditContent'
   if (tab.value === 'pagespeed' && !auth.pagespeed) return 'pagespeed'
   if (tab.value === 'live' && !auth.liveAnalysis) return 'liveAnalysis'
+  if (tab.value === 'gsc' && !auth.searchConsole) return 'searchConsole'
   if (tab.value === 'report' && !auth.audit) return 'audit'
   return null
 })
@@ -99,6 +102,12 @@ onMounted(async () => {
     }
   } catch (e) {
     error.value = errorText(t, e)
+  }
+  // Reichweite der Seiten aus der Search Console (falls angebunden) — erst
+  // nach dem Bericht, damit sie dessen Anzeige nicht aufhält. Fehler bleiben
+  // folgenlos (siehe audit.fetchReach).
+  if (auth.searchConsole && auth.searchConsoleProperty && !audit.reach) {
+    audit.fetchReach()
   }
 })
 
@@ -347,6 +356,14 @@ function runLabel(run) {
         <v-icon icon="mdi-radar" size="16" class="mr-1" />{{ $t('liveAnalysis.tab') }}
         <v-icon v-if="!auth.liveAnalysis" icon="mdi-lock-outline" size="12" class="ml-1" />
       </button>
+      <button
+        class="audit-tab"
+        :class="{ active: tab === 'gsc', locked: !auth.searchConsole }"
+        @click="tab = 'gsc'"
+      >
+        <v-icon icon="mdi-google" size="16" class="mr-1" />{{ $t('searchConsole.tab') }}
+        <v-icon v-if="!auth.searchConsole" icon="mdi-lock-outline" size="12" class="ml-1" />
+      </button>
     </div>
 
     <v-alert v-if="error" type="error" density="compact" class="ma-2 nemo-alert" tile closable @click:close="error = null">
@@ -430,6 +447,17 @@ function runLabel(run) {
             clearable
           />
         </div>
+        <!-- Reichweite aus der Search Console: innerhalb eines Schweregrads
+             die Funde viel besuchter Seiten nach oben holen. -->
+        <button
+          v-if="audit.reach"
+          class="audit-chip"
+          :class="{ active: audit.sortByReach }"
+          :title="$t('audit.sortByReachHint', [audit.reachDays])"
+          @click="audit.sortByReach = !audit.sortByReach"
+        >
+          <v-icon icon="mdi-sort-descending" size="14" class="mr-1" />{{ $t('audit.sortByReach') }}
+        </button>
         <div class="audit-sevfilters">
           <button
             class="audit-chip"
@@ -548,6 +576,9 @@ function runLabel(run) {
       <!-- Reiter „Live-Analyse": Live-Crawl der Produktionssite (seo-success) -->
       <LiveAnalysisPanel v-else-if="tab === 'live'" />
 
+      <!-- Reiter „Search Console": Anbindung an die Google Search Console -->
+      <SearchConsolePanel v-else-if="tab === 'gsc'" />
+
       <!-- Läuft gerade / Bericht wird geladen -->
       <div v-else-if="audit.running || audit.loading" class="nemo-empty">
         <v-progress-circular indeterminate size="40" width="3" color="primary" />
@@ -571,6 +602,8 @@ function runLabel(run) {
         :fixed-keys="fixedKeys"
         :busy="assistant.busy"
         :selected="selectedKeys"
+        :reach-of="audit.reach ? audit.reachOf : null"
+        :reach-days="audit.reachDays"
         @open-source="openSource"
         @open-help="openHelp"
         @fix-issue="fixIssue"
@@ -587,6 +620,7 @@ function runLabel(run) {
       </span>
       <span v-else-if="tab === 'pagespeed'">{{ $t('pagespeed.tab') }}</span>
       <span v-else-if="tab === 'live'">{{ $t('liveAnalysis.tab') }}</span>
+      <span v-else-if="tab === 'gsc'">{{ $t('searchConsole.tab') }}</span>
       <span v-else-if="audit.current">
         {{ grouped
           ? $t('audit.issueCountGrouped', [audit.filteredIssues.length, rowCount])

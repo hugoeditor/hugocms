@@ -140,6 +140,7 @@ final class MountConfig
     private const LICENSE_SECTION = 'license';
     private const PAGESPEED_SECTION = 'pagespeed';
     private const LIVE_ANALYSIS_SECTION = 'live_analysis';
+    private const SEARCH_CONSOLE_SECTION = 'search_console';
     private const SEO_REPORT_SECTION = 'seo_report';
     private const IMPROVE_SECTION = 'improve';
     private const CRON_SECTION = 'cron';
@@ -162,7 +163,8 @@ final class MountConfig
     /** Alle reservierten Sektionsnamen — kein Mount darf so heißen. */
     private const RESERVED_SECTIONS = [
         self::HUGO_SECTION, self::LICENSE_SECTION, self::PAGESPEED_SECTION,
-        self::LIVE_ANALYSIS_SECTION, self::SEO_REPORT_SECTION, self::IMPROVE_SECTION,
+        self::LIVE_ANALYSIS_SECTION, self::SEARCH_CONSOLE_SECTION,
+        self::SEO_REPORT_SECTION, self::IMPROVE_SECTION,
         self::CRON_SECTION, self::GIT_SECTION, self::SHOP_SECTION, self::IMAGES_SECTION,
     ];
 
@@ -242,6 +244,7 @@ final class MountConfig
      *   license: ?string,
      *   pagespeed: ?string,
      *   liveAnalysis: ?string,
+     *   searchConsole: ?string,
      *   seoReport: array{excludePrefixes: list<string>, excludeFiles: list<string>},
      *   improve: array{auto: bool, windowStart: string, windowEnd: string, perDay: int, skipWeekends: bool},
      *   cron: array{pauseBuild: bool, pauseImprove: bool, pauseHealthcheck: bool},
@@ -267,6 +270,7 @@ final class MountConfig
         $license = null;
         $pagespeed = null;
         $liveAnalysis = null;
+        $searchConsole = null;
         $seoReport = ['excludePrefixes' => [], 'excludeFiles' => []];
         $improve = self::IMPROVE_DEFAULTS;
         $cron = ['pauseBuild' => false, 'pauseImprove' => false, 'pauseHealthcheck' => false];
@@ -326,6 +330,17 @@ final class MountConfig
             if (strtolower((string) $name) === self::LIVE_ANALYSIS_SECTION) {
                 $url = trim((string) ($section['url'] ?? ''));
                 $liveAnalysis = $url === '' ? null : $url;
+                continue;
+            }
+
+            // Search Console dieser Webseite (optional): die zugeordnete
+            // Property — „sc-domain:example.com" (Domain-Property) oder eine
+            // Adresse wie „https://www.example.com/" (URL-Präfix-Property).
+            // Pro Projekt; das Dienstkonto selbst steht global in der
+            // hugocms.ini. Wird im Search-Console-Panel gewählt.
+            if (strtolower((string) $name) === self::SEARCH_CONSOLE_SECTION) {
+                $property = trim((string) ($section['property'] ?? ''));
+                $searchConsole = $property === '' ? null : $property;
                 continue;
             }
 
@@ -440,6 +455,7 @@ final class MountConfig
             'license' => $license,
             'pagespeed' => $pagespeed,
             'liveAnalysis' => $liveAnalysis,
+            'searchConsole' => $searchConsole,
             'seoReport' => $seoReport,
             'improve' => $improve,
             'cron' => $cron,

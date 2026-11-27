@@ -50,7 +50,7 @@ usage() { sed -n '2,24p' "$0" | sed 's/^#\( \|$\)//'; }
 # Reserved sections (NOT mounts) — see mounts.ini.beispiel.
 is_reserved() {
     case "$1" in
-        hugo|license|pagespeed|live_analysis|seo_report|improve|cron|git) return 0 ;;
+        hugo|license|pagespeed|live_analysis|search_console|seo_report|improve|cron|git) return 0 ;;
         *) return 1 ;;
     esac
 }

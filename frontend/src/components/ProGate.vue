@@ -12,7 +12,7 @@ import { useAuthStore } from '../stores/auth'
 
 const props = defineProps({
   // Funktionsname wie in whoami.features: git | audit | auditContent |
-  // pagespeed | liveAnalysis | speech
+  // pagespeed | liveAnalysis | searchConsole | speech
   feature: { type: String, required: true },
   // Kompakte Darstellung ohne Rahmen — für Reiterinhalte, die schon in einer
   // Karte stecken.

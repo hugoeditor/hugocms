@@ -106,6 +106,16 @@ const speechConfigured = ref(false)
 const pagespeedKey = ref('')
 const pagespeedConfigured = ref(false)
 
+// Search Console (Pro-Dienst): Google-Dienstkonto. Eingefügt wird der Inhalt
+// der JSON-Schlüsseldatei; der Server übernimmt daraus Adresse und privaten
+// Schlüssel. Der Schlüssel kommt — anders als die übrigen — NIE zurück, das
+// Feld ist deshalb beim Öffnen leer (leer = unverändert). `gscRemove` entfernt
+// den Zugang beim Speichern.
+const gscKeyFile = ref('')
+const gscConfigured = ref(false)
+const gscClientEmail = ref('')
+const gscRemove = ref(false)
+
 // E-Mail-Versand (Gesundheitscheck). mailPassConfigured zeigt an, ob bereits
 // ein SMTP-Passwort gesetzt ist.
 const mailHost = ref('')
@@ -142,6 +152,7 @@ const sections = [
   { key: 'mail', label: 'mailConfig.section' },
   { key: 'seo', label: 'seoConfig.section' },
   { key: 'pagespeed', label: 'pagespeedConfig.section' },
+  { key: 'gsc', label: 'gscConfig.section' },
 ]
 // Zweite Schicht neben der Serverprüfung: Ein Redakteur bekommt die Ansicht
 // zwar gar nicht erst angeboten (auth.reconfigurable ist dann falsch), aber
@@ -213,6 +224,10 @@ watch(model, async (open) => {
     speechConfigured.value = !!cfg.speechConfigured
     pagespeedKey.value = cfg.pagespeedKey ?? ''
     pagespeedConfigured.value = !!cfg.pagespeedConfigured
+    gscKeyFile.value = ''
+    gscRemove.value = false
+    gscConfigured.value = !!cfg.gscConfigured
+    gscClientEmail.value = cfg.gscClientEmail ?? ''
     mailHost.value = cfg.mailHost ?? ''
     mailPort.value = cfg.mailPort ?? ''
     mailSecurity.value = cfg.mailSecurity || 'tls'
@@ -262,6 +277,8 @@ async function submit() {
       speechKey: speechKey.value, // leer = unverändert
       speechUrl: speechUrl.value,
       pagespeedKey: pagespeedKey.value, // leer = unverändert
+      gscKeyFile: gscKeyFile.value, // leer = unverändert
+      gscRemove: gscRemove.value,
       mailHost: mailHost.value,
       mailPort: mailPort.value,
       mailSecurity: mailSecurity.value,
@@ -670,6 +687,33 @@ async function submit() {
         variant="outlined"
         density="comfortable"
         @click:append-inner="reveal.pagespeed = !reveal.pagespeed"
+      />
+
+      <v-divider class="my-3" />
+      <div :ref="registerSection('gsc')" class="text-subtitle-2 mb-2">{{ $t('gscConfig.section') }}</div>
+      <div class="text-caption text-medium-emphasis mb-2">{{ $t('gscConfig.intro') }}</div>
+      <div class="text-caption text-medium-emphasis mb-2">
+        {{ gscConfigured ? $t('gscConfig.keyHintSet', [gscClientEmail]) : $t('gscConfig.keyHintUnset') }}
+      </div>
+      <v-textarea
+        v-model="gscKeyFile"
+        :label="$t('gscConfig.keyFile')"
+        :placeholder="$t('gscConfig.keyFilePlaceholder')"
+        :disabled="gscRemove"
+        prepend-inner-icon="mdi-key-variant"
+        autocomplete="off"
+        spellcheck="false"
+        variant="outlined"
+        density="comfortable"
+        rows="3"
+        class="rc-keyfile"
+      />
+      <v-checkbox
+        v-if="gscConfigured"
+        v-model="gscRemove"
+        :label="$t('gscConfig.remove')"
+        density="compact"
+        hide-details
       />
 
       <div class="text-caption text-medium-emphasis mt-3">{{ $t('reconfigure.note') }}</div>

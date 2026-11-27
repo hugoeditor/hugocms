@@ -12,6 +12,7 @@ import { setEditorSaver, flushEditor } from '../util/editorBridge'
 import WysiwygEditor from './WysiwygEditor.vue'
 import FrontMatterPanel from './FrontMatterPanel.vue'
 import QueueImproveDialog from '../pro/components/QueueImproveDialog.vue'
+import SearchConsolePageBar from '../pro/components/SearchConsolePageBar.vue'
 import FrontMatterDialog from './FrontMatterDialog.vue'
 import LinkDialog from './LinkDialog.vue'
 import { htmlLink, markdownLink, domainFromText } from '../util/linkSnippet'
@@ -728,6 +729,13 @@ onBeforeUnmount(() => {
         <template v-else-if="publishStatus.kind === 'scheduled'">{{ $t('editor.publishScheduled', [formatDateTime(publishStatus.date)]) }}</template>
         <template v-else>{{ $t('editor.publishExpired', [formatDateTime(publishStatus.date)]) }}</template>
       </v-alert>
+
+      <!-- Search Console (Pro): Kennzahlen der Seite, nur für Content-Dateien
+           einer Webseite mit zugeordneter Property. -->
+      <SearchConsolePageBar
+        v-if="auth.searchConsole && auth.searchConsoleProperty && files.openFile?.contentFile && isMarkdown"
+        :file-id="files.openFile.id"
+      />
 
       <div class="flex-grow-1 d-flex flex-column" style="overflow: hidden">
         <!-- Visueller Markdown-Modus: Aktionsleiste (Speichern, Entwurf,

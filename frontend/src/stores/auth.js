@@ -52,6 +52,10 @@ export const useAuthStore = defineStore('auth', {
     liveAnalysis: false,
     liveAnalysisUrl: '', // gespeicherte Live-Analyse-Adresse (Mount-Konfig)
     siteUrlDetected: '', // aus der Hugo-baseURL erkannte Adresse (Vorbelegung, geteilt)
+    // Search Console (Pro + Hugo-Projekt + Google-Dienstkonto hinterlegt). Die
+    // Property wird je Webseite im Panel zugeordnet (Mount-Konfig).
+    searchConsole: false,
+    searchConsoleProperty: '',
     review: false, // gestaffelte Veröffentlichung: Entwürfe zur Freigabe (Hugo-Projekt)
     linkScan: false, // Hyperlink-Suche in content/ und public/ (Hugo-Projekt, frei)
     shop: false, // Shop-Erweiterung (Anbindung an OpensourceERP) eingeschaltet, kein Pro-Merkmal
@@ -65,8 +69,8 @@ export const useAuthStore = defineStore('auth', {
     // Liste „zu verbessern“ bei pausiertem Verbesserer.
     cronPause: { pauseBuild: false, pauseImprove: false, pauseHealthcheck: false },
     // Warum eine gesperrte Funktion nicht nutzbar ist:
-    // { git|audit|auditContent|pagespeed|liveAnalysis|speech:
-    //   { available: bool, blockers: ['pro'|'project'|'aiKey'|'service'] } }.
+    // { git|audit|auditContent|pagespeed|liveAnalysis|searchConsole|speech:
+    //   { available: bool, blockers: ['pro'|'project'|'aiKey'|'service'|'gsc'] } }.
     // Pro-Funktionen werden NICHT mehr ausgeblendet — die Ansichten zeigen
     // stattdessen einen Hinweis (ProGate), der erklärt, was die Funktion kann
     // und was ihr noch fehlt.
@@ -133,6 +137,8 @@ export const useAuthStore = defineStore('auth', {
       this.liveAnalysis = data.liveAnalysis ?? false
       this.liveAnalysisUrl = data.liveAnalysisUrl ?? ''
       this.siteUrlDetected = data.siteUrlDetected ?? ''
+      this.searchConsole = data.searchConsole ?? false
+      this.searchConsoleProperty = data.searchConsoleProperty ?? ''
       this.review = data.review ?? false
       this.linkScan = data.linkScan ?? false
       this.shop = data.shop ?? false
