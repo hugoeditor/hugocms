@@ -43,8 +43,10 @@ const mode = ref('toImprove') // 'all' | 'toImprove' | 'improved' — Standard: 
 
 // „zu verbessern" umfasst geprüfte Seiten mit Score < 100 UND ohne Prüfung
 // vorgemerkte Seiten (queued) — beide noch nicht verbessert.
+// Dazu kommen Seiten mit einem vorgemerkten Auftrag aus der Search Console —
+// der gilt auch für bereits verbesserte Seiten.
 function toImproveable(p) {
-  return !p.improvedAt && (p.queued || (p.score != null && p.score < 100))
+  return !!p.searchTasks?.length || (!p.improvedAt && (p.queued || (p.score != null && p.score < 100)))
 }
 function inMode(p) {
   if (mode.value === 'improved') return !!p.improvedAt
@@ -68,8 +70,8 @@ const counts = computed(() => {
   let toImprove = 0
   let improved = 0
   for (const p of store.checked) {
-    if (p.improvedAt) improved++
-    else if (toImproveable(p)) toImprove++
+    if (toImproveable(p)) toImprove++
+    else if (p.improvedAt) improved++
   }
   return { all: store.checked.length, toImprove, improved }
 })
@@ -252,6 +254,16 @@ async function remove(page) {
 
         <v-list-item-title class="d-flex align-center">
           <span class="text-truncate">{{ page.title || page.rel }}</span>
+          <v-chip
+            v-if="page.searchTasks?.length"
+            size="x-small"
+            variant="tonal"
+            class="ml-2"
+            prepend-icon="mdi-google"
+            :title="$t('contentQuality.searchTasksNote')"
+          >
+            {{ page.searchTasks.map((k) => $t('contentQuality.searchTask.' + k)).join(', ') }}
+          </v-chip>
           <v-icon
             v-if="page.hasInstruction"
             icon="mdi-message-text-outline"

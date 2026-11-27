@@ -103,6 +103,57 @@ Es gilt der eingestellte Schreibmodus des Assistenten. Findet er keinen
 sinnvollen Ansatz, schreibt er nichts und begründet das. Die Schaltfläche ist
 ausgegraut, wenn sich zur Adresse keine Quelldatei finden lässt.
 
+## Aufträge im Hintergrund erledigen
+
+Neben dem Zauberstab steht eine Schaltfläche mit Uhr: Sie startet den
+Assistenten nicht sofort, sondern merkt den Auftrag für den Hintergrundlauf
+der Content-Verbesserung vor. Je Chancenliste gibt es zusätzlich „Alle für den
+Hintergrundlauf vormerken".
+
+- Der Lauf arbeitet die Aufträge nach denselben Regeln ab wie die übrige
+  Content-Verbesserung: Zeitfenster, Tagesmenge und Pause gelten gemeinsam.
+- Das Ergebnis liegt als Entwurf in der Freigabe-Warteschlange oder wird im
+  Automatikmodus terminiert.
+- Der Lauf rechnet mit den dann aktuellen Daten. Besteht der Anlass nicht mehr
+  (die Klickrate stimmt inzwischen, die Seite ist indexiert), entfällt der
+  Auftrag ohne KI-Aufruf.
+- Mehrere Aufträge zu einer Datei werden in einem Durchgang bearbeitet.
+- Findet der Assistent nichts zu tun, gilt der Auftrag als erledigt.
+
+Vorgemerkte Seiten stehen in der Liste der Content-Qualität unter „zu
+verbessern", gekennzeichnet mit dem Anlass. Der Abgrenzungsvorschlag und die
+reinen Erklärungen (Stethoskop) lassen sich nicht vormerken — sie liefern nur
+einen Text und bleiben Sofortaufträge.
+
+## Indexierung
+
+Der Unterreiter „Indexierung" zeigt, welche Seiten der Webseite in Googles
+Index stehen und aus welchem Grund die übrigen fehlen. Googles eigenen Bericht
+„Seitenindexierung" gibt es über die Schnittstelle nicht; HugoCMS prüft deshalb
+die Adressen der eigenen Sitemap einzeln und ordnet sie nach Grund.
+
+- **Voraussetzung:** Die Webseite ist gebaut und enthält eine Sitemap.
+- **Prüfung starten:** HugoCMS prüft die Adressen in kleinen Paketen, solange
+  die Ansicht geöffnet ist. Anhalten ist jederzeit möglich; der nächste Start
+  setzt dort fort.
+- **Was geprüft wird:** zuerst nie geprüfte Seiten ohne Impressionen, danach
+  nicht indexierte Seiten, deren Ergebnis älter als 14 Tage ist. Seiten mit
+  Impressionen gelten ohne Prüfung als indexiert; mit dem Häkchen „auch Seiten
+  mit Impressionen prüfen" werden sie nachgeholt.
+- **Kontingent:** Google erlaubt 2.000 Prüfungen je Tag und Property. Ist es
+  erschöpft, hält die Prüfung an; die Ergebnisse bleiben gespeichert.
+
+Ist der KI-Assistent eingerichtet, trägt jede nicht indexierte Zeile eine
+Schaltfläche. Der Zauberstab lässt den Assistenten die Ursache suchen und in
+der Quelldatei beheben — bei „noindex", einer abweichenden maßgeblichen
+Adresse, „Soft 404" und „abgerufen, nicht aufgenommen". Das Stethoskop erklärt
+bei allen übrigen Gründen (robots.txt, 404, Serverfehler, Weiterleitung,
+Zugriff, noch nicht abgerufen), wo die Ursache liegt, und ändert nichts.
+
+Die Übersicht kennt nur die Adressen der eigenen Sitemap. Adressen, die Google
+selbst gefunden hat (alte Pfade, Varianten mit Parametern), zeigt nur der
+Bericht in der Search Console.
+
 ## Inhaltslücken
 
 Im Dialog „Suchanfragen dieser Seite" und in der aufgeklappten

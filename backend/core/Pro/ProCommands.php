@@ -646,36 +646,372 @@ trait ProCommands
             throw ApiException::badRequest('GSC-INSPECT-URL-FOREIGN', [$property]);
         }
 
-        $path = dirname(__DIR__, 2) . '/var/searchconsole/' . sha1((string) $this->hugo['source'])
-            . '/inspect/' . sha1($property . "\n" . $url) . '.json';
-
-        $stored = null;
-        if (!filter_var($request['fresh'] ?? false, FILTER_VALIDATE_BOOLEAN) && is_file($path)) {
-            $data = json_decode((string) @file_get_contents($path), true);
-            $stored = is_array($data) && is_array($data['index'] ?? null) ? $data : null;
-        }
-
-        if ($stored === null) {
-            // Sprache der von Google ausformulierten Meldungen.
-            $locale = strtolower(substr((string) ($request['locale'] ?? ''), 0, 2));
-            $stored = $this->searchConsoleClient()->inspectUrl($property, $url, $locale === 'de' ? 'de-DE' : 'en-US');
-            $stored['url'] = $url;
-            $stored['inspectedAt'] = gmdate('c');
-
-            $dir = dirname($path);
-            $json = json_encode($stored, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            if ((!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir))
-                || $json === false || @file_put_contents($path, $json, LOCK_EX) === false) {
-                $this->logger->warning('Ergebnis der URL-Prüfung konnte nicht abgelegt werden.');
-            }
-            $this->logger->info(sprintf('Search Console: URL-Prüfung für %s.', $url));
-        }
+        $stored = $this->searchConsoleInspect(
+            $url,
+            filter_var($request['fresh'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            (string) ($request['locale'] ?? ''),
+        );
 
         // Quelldatei wie in der Seitentabelle — nach der Ablage ergänzt, weil
         // die Datei-ID von den Mounts abhängt, nicht von Google.
         $row = $this->attachSearchConsoleSources([['key' => $url]])[0];
 
         return $stored + ['path' => $row['path'], 'fileId' => $row['fileId']];
+    }
+
+    /** Ablageort des Prüfergebnisses EINER Adresse. */
+    private function searchConsoleInspectPath(string $url): string
+    {
+        return dirname(__DIR__, 2) . '/var/searchconsole/' . sha1((string) $this->hugo['source'])
+            . '/inspect/' . sha1((string) $this->searchConsoleProperty . "\n" . $url) . '.json';
+    }
+
+    /**
+     * Abgelegtes Prüfergebnis einer Adresse oder null. Mit `$withFailures`
+     * auch der Vermerk einer gescheiterten Prüfung (`error` statt `index`) —
+     * den braucht nur die Indexierungs-Übersicht.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function searchConsoleStoredInspection(string $url, bool $withFailures = false): ?array
+    {
+        $path = $this->searchConsoleInspectPath($url);
+        if (!is_file($path)) {
+            return null;
+        }
+        $data = json_decode((string) @file_get_contents($path), true);
+        if (!is_array($data)) {
+            return null;
+        }
+        if (is_array($data['index'] ?? null)) {
+            return $data;
+        }
+
+        return $withFailures && is_string($data['error'] ?? null) ? $data : null;
+    }
+
+    /** @param array<string, mixed> $result */
+    private function storeSearchConsoleInspection(string $url, array $result): void
+    {
+        $path = $this->searchConsoleInspectPath($url);
+        $dir = dirname($path);
+        $json = json_encode($result, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ((!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir))
+            || $json === false || @file_put_contents($path, $json, LOCK_EX) === false) {
+            $this->logger->warning('Ergebnis der URL-Prüfung konnte nicht abgelegt werden.');
+        }
+    }
+
+    /**
+     * URL-Prüfung einer Adresse: aus der Ablage oder — mit `$fresh` bzw. ohne
+     * Ablage — frisch von Google. Gemeinsamer Kern von {@see cmdGscInspect()}
+     * und {@see cmdGscIndexCheck()}.
+     *
+     * @return array<string, mixed>
+     */
+    private function searchConsoleInspect(string $url, bool $fresh, string $locale): array
+    {
+        $stored = $fresh ? null : $this->searchConsoleStoredInspection($url);
+        if ($stored !== null) {
+            return $stored;
+        }
+        // Sprache der von Google ausformulierten Meldungen.
+        $stored = $this->searchConsoleClient()->inspectUrl(
+            (string) $this->searchConsoleProperty,
+            $url,
+            strtolower(substr($locale, 0, 2)) === 'de' ? 'de-DE' : 'en-US',
+        );
+        $stored['url'] = $url;
+        $stored['inspectedAt'] = gmdate('c');
+        $this->storeSearchConsoleInspection($url, $stored);
+        $this->logger->info(sprintf('Search Console: URL-Prüfung für %s.', $url));
+
+        return $stored;
+    }
+
+    /** Höchstzahl der Adressen, die ein Aufruf von gscindexcheck prüft. */
+    private const int GSC_INDEX_BATCH = 5;
+
+    /** Nach so vielen Tagen wird eine nicht indexierte Adresse erneut geprüft. */
+    private const int GSC_INDEX_RECHECK_DAYS = 14;
+
+    /**
+     * gscindex — Indexierungs-Übersicht: Welche Seiten der Webseite stehen in
+     * Googles Index, welche nicht, und aus welchem Grund?
+     *
+     * Googles Bericht „Seitenindexierung" gibt es über die API nicht. Er wird
+     * hier nachgebildet: Die Adressen der LOKALEN Sitemap (gebautes public/)
+     * werden einzeln über die URL-Prüfung abgefragt ({@see cmdGscIndexCheck()})
+     * und nach Grund gruppiert. Dieser Befehl liest nur die Ablage — er löst
+     * keine Prüfung aus und verbraucht kein Kontingent.
+     *
+     * Adressen mit Impressionen in den Leistungsdaten gelten ohne Prüfung als
+     * indexiert (`assumed`): Was in der Suche erscheint, steht im Index.
+     *
+     * @return array<string, mixed>
+     */
+    private function cmdGscIndex(): array
+    {
+        $this->requireSearchConsole();
+        $list = $this->searchConsoleIndexEntries();
+        $entries = $this->attachSearchConsoleSources($list['entries']);
+
+        return [
+            'property' => $this->searchConsoleProperty,
+            'sitemap' => $list['sitemap'],
+            'recheckDays' => self::GSC_INDEX_RECHECK_DAYS,
+            // Gründe, die der Assistent über die Content-Datei beheben kann.
+            'fixable' => self::GSC_INDEX_FIXABLE,
+            'entries' => array_map(static function (array $e): array {
+                unset($e['key']);
+
+                return $e;
+            }, $entries),
+            'pending' => count(self::searchConsoleIndexQueue($entries, false)),
+            'pendingAll' => count(self::searchConsoleIndexQueue($entries, true)),
+        ];
+    }
+
+    /**
+     * gscindexcheck — prüft das nächste Paket von Adressen der
+     * Indexierungs-Übersicht (höchstens GSC_INDEX_BATCH) und legt die
+     * Ergebnisse ab. Der Client ruft den Befehl in einer Schleife auf, bis
+     * `pending` null ist: ein Request je Paket, kein Zustand im Server — der
+     * Fortschritt steht allein in der Ablage. WELCHE Adressen geprüft werden,
+     * bestimmt der Server ({@see searchConsoleIndexQueue()}); mit `all` auch
+     * die, die laut Leistungsdaten ohnehin als indexiert gelten.
+     *
+     * Meldet Google ein erschöpftes Kontingent, endet das Paket vorzeitig mit
+     * `quota: true`; bereits Geprüftes bleibt abgelegt. Scheitert eine einzelne
+     * Adresse, wird das vermerkt und die nächste geprüft — sonst bliebe die
+     * Schleife an ihr hängen. POST, weil der Befehl nach außen ruft und
+     * Kontingent verbraucht.
+     *
+     * @param array<string, mixed> $request
+     * @return array<string, mixed>
+     */
+    private function cmdGscIndexCheck(array $request): array
+    {
+        $this->requireSearchConsole();
+        $this->requireMethod('POST');
+        $all = filter_var($request['all'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $locale = (string) ($request['locale'] ?? '');
+
+        $entries = $this->searchConsoleIndexEntries()['entries'];
+        $queue = self::searchConsoleIndexQueue($entries, $all);
+
+        @set_time_limit(120);
+        $checked = [];
+        $quota = false;
+        foreach (array_slice($queue, 0, self::GSC_INDEX_BATCH) as $entry) {
+            $url = $entry['url'];
+            try {
+                $result = $this->searchConsoleInspect($url, true, $locale);
+            } catch (ApiException $e) {
+                if ($e->messageKey() === 'GSC-QUOTA-EXCEEDED') {
+                    $quota = true;
+                    break;
+                }
+                // Nur ein Fehler DIESER Adresse wird vermerkt. Alles andere
+                // (Google nicht erreichbar, Zugang entzogen) träfe jede
+                // weitere Adresse ebenso — dann abbrechen und melden.
+                if ($e->messageKey() !== 'GSC-REQUEST-FAILED') {
+                    throw $e;
+                }
+                $result = ['url' => $url, 'inspectedAt' => gmdate('c'), 'error' => 'GSC-REQUEST-FAILED'];
+                $this->storeSearchConsoleInspection($url, $result);
+                $this->logger->warning(sprintf('Search Console: URL-Prüfung für %s gescheitert: %s', $url, $e->getMessage()));
+            }
+            $checked[] = self::searchConsoleIndexEntry($entry, $result);
+        }
+
+        // Verbleibende Prüfungen: die Warteschlange ohne das eben Geprüfte.
+        // (Frisch Geprüftes fällt aus jeder Stufe der Warteschlange heraus.)
+        $checked = $this->attachSearchConsoleSources($checked);
+
+        return [
+            'checked' => array_map(static function (array $e): array {
+                unset($e['key']);
+
+                return $e;
+            }, $checked),
+            'pending' => max(0, count($queue) - count($checked)),
+            'quota' => $quota,
+        ];
+    }
+
+    /**
+     * Adressen der Indexierungs-Übersicht mit ihrem abgelegten Stand.
+     *
+     * Die Adressen kommen aus der lokalen Sitemap; Schema und Rechnername aus
+     * der Property — die Hugo-baseURL zeigt in einer Entwicklungsumgebung auf
+     * einen Namen, den Google nie gesehen hat. Eine Domain-Property nennt
+     * weder Schema noch Rechnernamen: Dort gilt der Ursprung der stärksten
+     * Seite aus den Leistungsdaten, ersatzweise https://<Domain>.
+     *
+     * @return array{sitemap: bool, entries: list<array<string, mixed>>}
+     */
+    private function searchConsoleIndexEntries(): array
+    {
+        $property = (string) $this->searchConsoleProperty;
+        $source = (string) $this->hugo['source'];
+        $publicDir = (string) ($this->hugo['destination'] ?? $source . '/public');
+        if (!Sitemap::present($publicDir)) {
+            return ['sitemap' => false, 'entries' => []];
+        }
+
+        // Leistungsdaten im festen Rahmen (28 Tage, ohne Filter) — derselbe
+        // Zwischenspeicher-Eintrag wie die Seitentabelle.
+        $scope = $this->searchConsoleScope([]);
+        $pages = self::searchConsoleTableRows($this->searchConsoleRows(
+            $scope, 'pages', ['page'], $scope['start'], $scope['end'], [], self::GSC_ROW_LIMIT,
+        )['rows']);
+        $impressions = [];
+        foreach ($pages as $row) {
+            // Mit und ohne Schrägstrich am Ende gilt als dieselbe Seite.
+            $key = rtrim($row['key'], '/');
+            $impressions[$key] = ($impressions[$key] ?? 0) + $row['impressions'];
+        }
+
+        if (str_starts_with($property, 'sc-domain:')) {
+            $origin = 'https://' . substr($property, 10);
+            usort($pages, static fn (array $a, array $b): int => $b['impressions'] <=> $a['impressions']);
+            $parts = isset($pages[0]) ? parse_url($pages[0]['key']) : false;
+            if (is_array($parts) && isset($parts['scheme'], $parts['host'])) {
+                $origin = $parts['scheme'] . '://' . $parts['host'] . (isset($parts['port']) ? ':' . $parts['port'] : '');
+            }
+        } else {
+            $parts = parse_url($property);
+            $origin = ($parts['scheme'] ?? 'https') . '://' . ($parts['host'] ?? '')
+                . (isset($parts['port']) ? ':' . $parts['port'] : '');
+        }
+
+        $entries = [];
+        foreach (Sitemap::paths($publicDir) as $path) {
+            $url = $origin . $path;
+            // Adressen außerhalb der Property kann Google nicht prüfen.
+            if (!self::searchConsoleCovers($property, $url)) {
+                continue;
+            }
+            $entries[] = self::searchConsoleIndexEntry(
+                ['key' => $url, 'url' => $url, 'impressions' => $impressions[rtrim($url, '/')] ?? 0],
+                $this->searchConsoleStoredInspection($url, true),
+            );
+        }
+
+        return ['sitemap' => true, 'entries' => $entries];
+    }
+
+    /**
+     * Eine Zeile der Indexierungs-Übersicht aus Adresse und (optionalem)
+     * Prüfergebnis. `status`:
+     *
+     *   unchecked  nie geprüft, keine Impressionen
+     *   assumed    nie geprüft, aber mit Impressionen — gilt als indexiert
+     *   failed     die Prüfung dieser Adresse ist gescheitert
+     *   sonst      Kategorie aus {@see searchConsoleIndexCategory()}
+     *
+     * @param array<string, mixed>  $entry  mindestens key, url, impressions
+     * @param ?array<string, mixed> $result abgelegtes Prüfergebnis
+     * @return array<string, mixed>
+     */
+    private static function searchConsoleIndexEntry(array $entry, ?array $result): array
+    {
+        $index = is_array($result['index'] ?? null) ? $result['index'] : null;
+        $entry['status'] = match (true) {
+            $index !== null => self::searchConsoleIndexCategory($index, (string) $entry['url']),
+            $result !== null => 'failed',
+            ($entry['impressions'] ?? 0) > 0 => 'assumed',
+            default => 'unchecked',
+        };
+        $entry['inspectedAt'] = $result['inspectedAt'] ?? null;
+        // Googles ausformulierter Zustand — nur zur Anzeige, gruppiert wird
+        // über die festen Zustandsfelder.
+        $entry['coverageState'] = $index['coverageState'] ?? null;
+        $entry['lastCrawlTime'] = $index['lastCrawlTime'] ?? null;
+        $entry['googleCanonical'] = $index['googleCanonical'] ?? null;
+
+        return $entry;
+    }
+
+    /**
+     * Grund, aus dem eine Adresse (nicht) im Index steht — abgeleitet aus den
+     * festen Zustandsfeldern der URL-Prüfung, nicht aus Googles Wortlaut (der
+     * hängt von der Sprache der Abfrage ab). Reihenfolge = Vorrang: Die
+     * früheste zutreffende Ursache erklärt die späteren mit.
+     *
+     *   indexed      im Index
+     *   robots       Abruf durch robots.txt gesperrt
+     *   noindex      „noindex" im Meta-Tag oder HTTP-Kopf
+     *   notFound     404
+     *   soft404      wirkt wie eine Fehlerseite
+     *   serverError  5xx oder interner Abruffehler
+     *   redirect     Fehler bei der Weiterleitung
+     *   forbidden    401, 403 oder anderer 4xx
+     *   duplicate    Google hält eine andere Adresse für maßgeblich
+     *   notCrawled   noch nie abgerufen (gefunden oder Google unbekannt)
+     *   other        abgerufen, aber nicht aufgenommen
+     *
+     * @param array<string, mixed> $index `index` aus {@see SearchConsoleClient::inspectUrl()}
+     */
+    private static function searchConsoleIndexCategory(array $index, string $url): string
+    {
+        if (($index['verdict'] ?? '') === 'PASS') {
+            return 'indexed';
+        }
+        $fetch = (string) ($index['pageFetchState'] ?? '');
+        if (($index['robotsTxtState'] ?? '') === 'DISALLOWED' || $fetch === 'BLOCKED_ROBOTS_TXT') {
+            return 'robots';
+        }
+        if (in_array($index['indexingState'] ?? '', ['BLOCKED_BY_META_TAG', 'BLOCKED_BY_HTTP_HEADER'], true)) {
+            return 'noindex';
+        }
+        $byFetch = [
+            'NOT_FOUND' => 'notFound', 'SOFT_404' => 'soft404', 'SERVER_ERROR' => 'serverError',
+            'INTERNAL_CRAWL_ERROR' => 'serverError', 'REDIRECT_ERROR' => 'redirect', 'ACCESS_DENIED' => 'forbidden',
+            'ACCESS_FORBIDDEN' => 'forbidden', 'BLOCKED_4XX' => 'forbidden',
+        ];
+        if (isset($byFetch[$fetch])) {
+            return $byFetch[$fetch];
+        }
+        $canonical = (string) ($index['googleCanonical'] ?? '');
+        if ($canonical !== '' && rtrim($canonical, '/') !== rtrim($url, '/')) {
+            return 'duplicate';
+        }
+
+        return empty($index['lastCrawlTime']) ? 'notCrawled' : 'other';
+    }
+
+    /**
+     * Reihenfolge der anstehenden Prüfungen:
+     *
+     *   1. nie geprüfte Adressen ohne Impressionen — dort liegt die Auskunft;
+     *   2. nicht indexierte (oder gescheiterte) Adressen, deren Ergebnis älter
+     *      als GSC_INDEX_RECHECK_DAYS ist, die ältesten zuerst;
+     *   3. nur mit `$all`: Adressen, die laut Leistungsdaten als indexiert
+     *      gelten.
+     *
+     * Indexierte Adressen werden nicht von selbst erneut geprüft.
+     *
+     * @param list<array<string, mixed>> $entries
+     * @return list<array<string, mixed>>
+     */
+    private static function searchConsoleIndexQueue(array $entries, bool $all): array
+    {
+        $limit = gmdate('c', time() - self::GSC_INDEX_RECHECK_DAYS * 86400);
+        $unchecked = $stale = $assumed = [];
+        foreach ($entries as $entry) {
+            if ($entry['status'] === 'unchecked') {
+                $unchecked[] = $entry;
+            } elseif ($entry['status'] === 'assumed') {
+                $assumed[] = $entry;
+            } elseif ($entry['status'] !== 'indexed' && (string) $entry['inspectedAt'] < $limit) {
+                $stale[] = $entry;
+            }
+        }
+        usort($stale, static fn (array $a, array $b): int => strcmp((string) $a['inspectedAt'], (string) $b['inspectedAt']));
+
+        return [...$unchecked, ...$stale, ...($all ? $assumed : [])];
     }
 
     /**
@@ -1086,16 +1422,19 @@ trait ProCommands
      * Text einer Content-Datei für die Lückenerkennung — über den Dateidienst,
      * damit Mount-Grenzen, Leserechte und erlaubte Endungen gelten. null, wenn
      * die Datei fehlt oder nicht gelesen werden darf: Die Kennzeichnung
-     * entfällt dann einfach.
+     * entfällt dann einfach. `$checkPermission` prüft zusätzlich das Leserecht
+     * der Sitzung (für alles, was an den Client zurückgeht).
      */
-    private function searchConsoleFileText(?string $fileId): ?string
+    private function searchConsoleFileText(?string $fileId, bool $checkPermission = true): ?string
     {
         if ($fileId === null) {
             return null;
         }
         try {
             $r = $this->resolver->resolve($fileId);
-            $this->requirePermission($r['mount'], 'read');
+            if ($checkPermission) {
+                $this->requirePermission($r['mount'], 'read');
+            }
 
             return (string) $this->files->readText($r['mount'], $r['abs'])['content'];
         } catch (ApiException) {
@@ -2032,6 +2371,8 @@ trait ProCommands
                     'score' => $e['score'] ?? null,
                     // Ohne Prüfung vorgemerkt (kein Score) — für die Anzeige.
                     'queued' => (bool) ($e['queued'] ?? false),
+                    // Vorgemerkte Aufträge aus der Search Console (Arten).
+                    'searchTasks' => $e['searchTasks'] ?? [],
                     'written' => false,
                 ],
                 array_slice($work, 0, $limit),
@@ -2042,14 +2383,35 @@ trait ProCommands
 
         $service = $this->assistantService('auto', $this->ai['modelCron'], 'cron', (bool) $this->ai['forceThinkingCron']);
         $processed = [];
-        foreach (array_slice($work, 0, $limit) as $entry) {
+        // Gezählt werden KI-Läufe, nicht Listeneinträge: Ein Eintrag, dessen
+        // Search-Console-Auftrag gegenstandslos geworden ist, kostet keinen
+        // Lauf und soll auch keinen Platz der Tagesmenge belegen.
+        $runs = 0;
+        foreach ($work as $entry) {
+            if ($runs >= $limit) {
+                break;
+            }
             $mount = (string) ($entry['mount'] ?? '');
             $rel = (string) ($entry['rel'] ?? '');
             if ($mount === '' || $rel === '' || !isset($this->resolver->all()[$mount])) {
                 continue;
             }
             $path = $mount . '/' . $rel;
-            $wrote = $this->runImprove($service, $path, $locale);
+            $key = (string) ($entry['key'] ?? '');
+            $plan = $this->improvePlan($key, $path, self::improveDue($entry), $locale);
+            if ($plan['instruction'] === null) {
+                if ($plan['finish']) {
+                    $this->contentQualityStore()->finishSearchTasks($key);
+                    $this->logger->info(sprintf('Cron-Verbesserung: %s (Search-Console-Auftrag gegenstandslos, entfernt)', $path));
+                }
+                continue;
+            }
+            $runs++;
+            $wrote = $this->runImprove($service, $path, $locale, $plan['instruction']);
+            if ($plan['finish']) {
+                // Auch ohne Änderung erledigt: „nichts zu tun" wird nicht wiederholt.
+                $this->contentQualityStore()->finishSearchTasks($key);
+            }
 
             // Automatikmodus: den eben abgelegten Entwurf gleich terminieren,
             // statt ihn auf die Freigabe warten zu lassen. Ohne Automatik bleibt
@@ -2188,12 +2550,234 @@ trait ProCommands
 
         return array_values(array_filter(
             $this->contentQualityStore()->list(),
-            static fn (array $e): bool => empty($e['improvedAt'])
-                // Vorgemerkt (ohne Prüfung eingereiht) ODER geprüft mit Score < 100.
-                && (!empty($e['queued']) || (is_numeric($e['score'] ?? null) && $e['score'] < 100))
+            // Gewöhnliche Verbesserung fällig ODER ein Auftrag aus der Search
+            // Console vorgemerkt (der gilt auch für bereits verbesserte Dateien).
+            static fn (array $e): bool => (self::improveDue($e) || ($e['searchTasks'] ?? []) !== [])
                 && ($e['sourceMissing'] ?? false) === false
                 && !isset($pendingKeys[ReviewStore::keyFor((string) ($e['mount'] ?? ''), (string) ($e['rel'] ?? ''))]),
         ));
+    }
+
+    /**
+     * Steht für den Eintrag die gewöhnliche Verbesserung an? Noch nicht
+     * verbessert UND (ohne Prüfung vorgemerkt ODER geprüft mit Score < 100).
+     *
+     * @param array<string, mixed> $e Eintrag aus {@see ContentQualityService::list()}
+     */
+    private static function improveDue(array $e): bool
+    {
+        return empty($e['improvedAt'])
+            && (!empty($e['queued']) || (is_numeric($e['score'] ?? null) && $e['score'] < 100));
+    }
+
+    /**
+     * Anweisung für den Verbesserungslauf EINER Datei, einschließlich
+     * vorgemerkter Aufträge aus der Search Console.
+     *
+     * Die Aufträge sind nur als Kennungen abgelegt (Art, Ziel, Filter); ihre
+     * Anweisung entsteht hier frisch aus den aktuellen Daten — mit denselben
+     * Methoden wie beim Sofortauftrag ({@see cmdAssistantSearch()}). Ein
+     * Auftrag, dessen Anlass nicht mehr besteht (Regel nicht mehr erfüllt,
+     * keine Lücke mehr, Seite inzwischen indexiert), entfällt stillschweigend.
+     *
+     * `instruction` null heißt: für diese Datei jetzt kein KI-Lauf. `finish`
+     * sagt, ob die Aufträge danach aus dem Eintrag zu löschen sind — falsch
+     * nur, wenn Google gerade nicht erreichbar war; dann bleiben sie für den
+     * nächsten Lauf stehen.
+     *
+     * @param bool $regular steht auch die gewöhnliche Verbesserung an?
+     * @return array{instruction: ?string, finish: bool}
+     */
+    private function improvePlan(string $key, string $path, bool $regular, string $locale): array
+    {
+        $base = $regular ? $this->improveInstruction($path, $locale) : null;
+        $tasks = $this->contentQualityStore()->searchTasks($key);
+        if ($tasks === []) {
+            return ['instruction' => $base, 'finish' => false];
+        }
+
+        $parts = [];
+        // Ohne Dienstkonto oder Property (inzwischen entfernt) sind die
+        // Aufträge nicht mehr ausführbar — sie entfallen.
+        if ($this->services['gscClientEmail'] !== null && $this->searchConsoleProperty !== null) {
+            foreach ($tasks as $task) {
+                try {
+                    [$instruction, $taskPath] = $this->queuedSearchTask($task, $locale);
+                } catch (ApiException $e) {
+                    if (in_array($e->messageKey(), ['GSC-TASK-NOT-FOUND', 'GSC-TASK-NO-GAPS', 'GSC-TASK-NO-SOURCE', 'GSC-TASK-UNKNOWN'], true)) {
+                        continue; // Anlass besteht nicht mehr
+                    }
+                    $this->logger->warning(sprintf('Search-Console-Auftrag für %s zurückgestellt: %s', $path, $e->getMessage()));
+
+                    return ['instruction' => null, 'finish' => false];
+                }
+                // Führt die Adresse inzwischen auf eine andere Datei, gehört
+                // der Auftrag nicht mehr hierher.
+                if ($taskPath === $path) {
+                    $parts[] = $instruction;
+                }
+            }
+        }
+        if ($parts === []) {
+            return ['instruction' => $base, 'finish' => true];
+        }
+
+        $en = str_starts_with(strtolower($locale), 'en');
+        $numbered = [];
+        foreach ($parts as $i => $part) {
+            $numbered[] = sprintf($en ? '=== Task %d ===' : '=== Auftrag %d ===', $i + 1) . "
+" . $part;
+        }
+        $rule = $en
+            ? 'Read the file only once, coordinate the changes with each other and write them together. The limits stated in a task apply to the changes THAT task calls for.'
+            : 'Lies die Datei nur einmal, stimme die Änderungen aufeinander ab und schreibe sie gemeinsam. Die in einem Auftrag genannten Grenzen gelten für die Änderungen, die DIESER Auftrag veranlasst.';
+        if ($base !== null) {
+            $head = $base . "
+
+" . ($en
+                ? 'In addition, the following tasks from Google Search Console are pending for this file. Handle them in the same pass. '
+                : 'Zusätzlich liegen für diese Datei die folgenden Aufträge aus der Google Search Console vor. Bearbeite sie im selben Durchgang. ') . $rule;
+        } elseif (count($parts) === 1) {
+            return ['instruction' => $parts[0], 'finish' => true];
+        } else {
+            $head = ($en
+                ? "Work on the content file `{$path}` in ONE pass according to the following tasks from Google Search Console. "
+                : "Bearbeite die Content-Datei `{$path}` in EINEM Durchgang nach den folgenden Aufträgen aus der Google Search Console. ") . $rule;
+        }
+
+        return ['instruction' => $head . "
+
+" . implode("
+
+", $numbered), 'finish' => true];
+    }
+
+    /**
+     * Baut die Anweisung eines vorgemerkten Search-Console-Auftrags. Wirft
+     * dieselben Fehler wie der Sofortauftrag; ein Auftrag, der nur lesend
+     * liefe (Indexierungsgrund außerhalb der Content-Datei), gilt im
+     * Hintergrund als gegenstandslos — sein Ergebnis hätte keinen Leser.
+     *
+     * @param array<string, mixed> $task
+     * @return array{0: string, 1: ?string} [Anweisung, Pfad der Content-Datei]
+     */
+    private function queuedSearchTask(array $task, string $locale): array
+    {
+        $kind = (string) ($task['kind'] ?? '');
+        if ($kind === 'index') {
+            $url = (string) ($task['url'] ?? '');
+            [$instruction, $path, $readonly] = $this->searchIndexTask($url, $locale);
+            if ($readonly) {
+                throw ApiException::notFound('GSC-TASK-NOT-FOUND', [$url]);
+            }
+
+            return [$instruction, $path];
+        }
+        $scope = $this->searchConsoleScope($task);
+        if (in_array($kind, self::GSC_PAGE_TASKS, true)) {
+            return $this->searchPageTask($kind, (string) ($task['url'] ?? ''), $scope, $locale);
+        }
+        if ($kind === 'striking') {
+            return $this->searchQueryTask($kind, (string) ($task['query'] ?? ''), $scope, $locale);
+        }
+
+        throw ApiException::badRequest('GSC-TASK-UNKNOWN', [$kind]);
+    }
+
+    /** Höchstzahl der Aufträge je Aufruf von gsctaskqueue. */
+    private const int GSC_QUEUE_MAX = 50;
+
+    /**
+     * gsctaskqueue — merkt Aufträge aus der Search Console für den
+     * Hintergrundlauf der Content-Verbesserung vor (Cron, Entwurf, Freigabe —
+     * alles wie dort). Abgelegt werden nur Kennungen: Art, Adresse bzw.
+     * Suchanfrage und die Filter der Ansicht. Die Anweisung baut der Lauf
+     * selbst ({@see improvePlan()}); ob der Anlass dann noch besteht, wird
+     * erst dort geprüft — hier nur, ob es eine Quelldatei gibt.
+     *
+     * Nur schreibende Arten: Der Abgrenzungsvorschlag (`competing`) und
+     * Indexierungsgründe außerhalb der Content-Datei liefern nur einen Text
+     * an den Benutzer und bleiben Sofortaufträge.
+     *
+     * @param array<string, mixed> $request
+     * @return array{queued: int, failed: list<array{kind: string, target: string, error: string}>}
+     */
+    private function cmdGscTaskQueue(array $request): array
+    {
+        $this->requireSearchConsole();
+        $this->requireMethod('POST');
+        if ($this->ai['apiKey'] === null) {
+            throw new ApiException('ECONFIG', 409, 'AI-NOT-CONFIGURED');
+        }
+        $tasks = $request['tasks'] ?? null;
+        if (!is_array($tasks) || $tasks === []) {
+            throw ApiException::badRequest('PARAM-MISSING', ['tasks']);
+        }
+        if (count($tasks) > self::GSC_QUEUE_MAX) {
+            throw new ApiException('ECONFIG', 409, 'GSC-TASK-TOO-MANY', [self::GSC_QUEUE_MAX]);
+        }
+
+        $scope = $this->searchConsoleScope($request);
+        // Bereinigte Filter — so, wie sie der Lauf wieder einliest.
+        $filters = ['days' => $scope['days'], 'type' => $scope['type'], 'device' => $scope['device'], 'country' => $scope['country']];
+        $property = (string) $this->searchConsoleProperty;
+        $store = $this->contentQualityStore();
+        $byQuery = null;
+        $queued = 0;
+        $failed = [];
+
+        foreach ($tasks as $task) {
+            $kind = is_array($task) ? (string) ($task['kind'] ?? '') : '';
+            $url = is_array($task) ? trim((string) ($task['url'] ?? '')) : '';
+            $query = is_array($task) ? (string) ($task['query'] ?? '') : '';
+            $error = null;
+            $fileId = null;
+            $entry = ['kind' => $kind];
+
+            if ($kind === 'index' || in_array($kind, self::GSC_PAGE_TASKS, true)) {
+                if ($url === '' || strlen($url) > 2000 || !self::isPublicHttpUrl($url) || !self::searchConsoleCovers($property, $url)) {
+                    $error = 'GSC-TASK-NOT-FOUND';
+                } elseif ($kind === 'index') {
+                    $stored = $this->searchConsoleStoredInspection($url);
+                    if ($stored === null || !in_array(self::searchConsoleIndexCategory($stored['index'], $url), self::GSC_INDEX_FIXABLE, true)) {
+                        $error = 'GSC-TASK-NOT-BACKGROUND';
+                    }
+                }
+                if ($error === null) {
+                    $fileId = $this->attachSearchConsoleSources([['key' => $url]])[0]['fileId'];
+                    // Die Indexierung kennt keine Filter; sonst gelten die der Ansicht.
+                    $entry += ['url' => $url] + ($kind === 'index' ? [] : $filters);
+                }
+            } elseif ($kind === 'striking') {
+                $byQuery ??= $this->searchConsoleQueryPages($scope);
+                $page = $query === '' ? null : ($byQuery[$query][0] ?? null);
+                if ($page === null) {
+                    $error = 'GSC-TASK-NOT-FOUND';
+                } else {
+                    $fileId = $this->attachSearchConsoleSources([$page])[0]['fileId'];
+                    $entry += ['query' => $query] + $filters;
+                }
+            } else {
+                $error = $kind === 'competing' ? 'GSC-TASK-NOT-BACKGROUND' : 'GSC-TASK-UNKNOWN';
+            }
+
+            if ($error === null && $fileId === null) {
+                $error = 'GSC-TASK-NO-SOURCE';
+            }
+            if ($error === null) {
+                try {
+                    $store->queueSearchTask($fileId, $entry);
+                    $queued++;
+                    continue;
+                } catch (ApiException $e) {
+                    $error = $e->messageKey() ?? $e->errorCode();
+                }
+            }
+            $failed[] = ['kind' => $kind, 'target' => $url !== '' ? $url : $query, 'error' => $error];
+        }
+        $this->logger->info(sprintf('Search-Console-Aufträge vorgemerkt: %d, abgelehnt: %d.', $queued, count($failed)));
+
+        return ['queued' => $queued, 'failed' => $failed];
     }
 
     /**
@@ -2357,9 +2941,9 @@ trait ProCommands
      * Fortsetzen, falls die Schrittgrenze eines Zugs erreicht wird. Liefert true,
      * wenn (mindestens) ein Schreibvorgang stattgefunden hat.
      */
-    private function runImprove(AssistantService $service, string $path, string $locale): bool
+    private function runImprove(AssistantService $service, string $path, string $locale, ?string $instruction = null): bool
     {
-        $messages = [['role' => 'user', 'content' => $this->improveInstruction($path, $locale)]];
+        $messages = [['role' => 'user', 'content' => $instruction ?? $this->improveInstruction($path, $locale)]];
         $wrote = false;
         for ($turn = 0; $turn < 4; $turn++) {
             @set_time_limit(300);
@@ -2418,10 +3002,20 @@ trait ProCommands
         $r = $this->resolver->resolve($id, true);
         $path = $r['mount']->name() . '/' . $r['rel'];
 
+        // Vorgemerkte Aufträge aus der Search Console laufen mit — wer von
+        // Hand verbessert, erledigt damit auch die Vormerkung.
+        $key = sha1($r['mount']->name() . ':' . $r['rel']);
+        $plan = $this->improvePlan($key, $path, true, $locale);
+        if ($plan['finish']) {
+            $this->contentQualityStore()->finishSearchTasks($key);
+        }
+
         @set_time_limit(180);
 
         return $this->assistantService()->run(
-            [['role' => 'user', 'content' => $this->improveInstruction($path, $locale)]],
+            // Ohne Anweisung (Google gerade nicht erreichbar) bleibt es bei der
+            // gewöhnlichen Verbesserung; die Aufträge stehen dann weiter an.
+            [['role' => 'user', 'content' => $plan['instruction'] ?? $this->improveInstruction($path, $locale)]],
             null,
             $locale,
             $path,
@@ -2488,6 +3082,8 @@ trait ProCommands
      *                      stärkste Seite dafür gezielt ausbauen
      *   competing  (query) mehrere eigene Seiten für dieselbe Suchanfrage →
      *                      Vorschlag zur Abgrenzung; NUR LESEND
+     *   index      (url)   Seite steht nicht in Googles Index → je nach Grund
+     *                      beheben oder (nur lesend) die Ursache erklären
      *
      * Wie bei {@see cmdAssistantFix()} kommen vom Client nur Kennungen: die
      * Art, die Adresse bzw. Suchanfrage und die Filter der Ansicht. Ob der
@@ -2514,7 +3110,10 @@ trait ProCommands
         $locale = (string) ($request['locale'] ?? 'de');
         $scope = $this->searchConsoleScope($request);
 
-        if (in_array($kind, self::GSC_PAGE_TASKS, true)) {
+        $readonly = $kind === 'competing';
+        if ($kind === 'index') {
+            [$instruction, $path, $readonly] = $this->searchIndexTask($this->requireParam($request, 'url'), $locale);
+        } elseif (in_array($kind, self::GSC_PAGE_TASKS, true)) {
             [$instruction, $path] = $this->searchPageTask($kind, $this->requireParam($request, 'url'), $scope, $locale);
         } elseif (in_array($kind, self::GSC_QUERY_TASKS, true)) {
             [$instruction, $path] = $this->searchQueryTask($kind, $this->requireParam($request, 'query'), $scope, $locale);
@@ -2526,9 +3125,10 @@ trait ProCommands
         // Schreiben in einem Request), aber ohne Hintergrundprozess.
         @set_time_limit(180);
 
-        // Der Nur-Lese-Modus ist die harte Zusage des Abgrenzungsvorschlags:
-        // In dieser Betriebsart bietet der Assistent keine Schreibwerkzeuge an.
-        return $this->assistantService($kind === 'competing' ? 'readonly' : null)->run(
+        // Der Nur-Lese-Modus ist die harte Zusage des Abgrenzungsvorschlags und
+        // der Ursachen-Erklärung: In dieser Betriebsart bietet der Assistent
+        // keine Schreibwerkzeuge an.
+        return $this->assistantService($readonly ? 'readonly' : null)->run(
             [['role' => 'user', 'content' => $instruction]],
             null,
             $locale,
@@ -2583,7 +3183,11 @@ trait ProCommands
 
         $queries = $this->searchConsolePageQueries($scope, $url);
         if ($kind === 'gaps') {
-            $text = $this->searchConsoleFileText($fileId);
+            // Ohne Rechteprüfung der Sitzung: Der Cron-Lauf hat keine, und der
+            // Text geht nur in den Wortvergleich — gelesen und geschrieben wird
+            // die Datei anschließend über die Werkzeuge des Assistenten, die
+            // ihre Rechte selbst prüfen.
+            $text = $this->searchConsoleFileText($fileId, false);
             if ($text === null) {
                 throw ApiException::notFound('GSC-TASK-NO-SOURCE', [$url]);
             }
@@ -3073,6 +3677,125 @@ trait ProCommands
                 . "- GESCHRIEBEN wird nur diese Datei; halte das Front Matter gültig und lass Datumsfelder unverändert.\n"
                 . "- Fällt keine Anfrage unter (b), schreibe NICHT und sage das.\n"
                 . "Führe in deiner Antwort zu jeder Suchanfrage auf, wie du sie eingeordnet und was du getan hast; nenne Anfragen unter (c), die eine eigene Seite verdienen würden.";
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Gründe der Indexierungs-Übersicht, die sich über die Content-Datei
+     * beheben lassen. Alle übrigen wurzeln im Server, in der Konfiguration
+     * oder in der Seitenstruktur — dort erklärt der Assistent nur.
+     */
+    private const array GSC_INDEX_FIXABLE = ['noindex', 'duplicate', 'soft404', 'other'];
+
+    /**
+     * Auftrag zu EINER nicht indexierten Seite der Indexierungs-Übersicht.
+     * Grundlage ist das abgelegte Ergebnis der URL-Prüfung — es wird nicht neu
+     * geprüft, der Auftrag verbraucht kein Kontingent bei Google.
+     *
+     * Behebbare Gründe ({@see GSC_INDEX_FIXABLE}) laufen im eingestellten
+     * Schreibmodus, sofern es eine Quelldatei gibt; alles andere im
+     * Nur-Lese-Modus.
+     *
+     * @return array{0: string, 1: ?string, 2: bool} [Anweisung, Pfad der Content-Datei, nur lesend]
+     */
+    private function searchIndexTask(string $url, string $locale): array
+    {
+        $stored = $this->searchConsoleStoredInspection($url);
+        $category = $stored === null ? 'indexed' : self::searchConsoleIndexCategory($stored['index'], $url);
+        // Ohne Prüfergebnis oder bei indexierter Seite gibt es nichts zu tun.
+        if ($category === 'indexed') {
+            throw ApiException::notFound('GSC-TASK-NOT-FOUND', [$url]);
+        }
+        $path = $this->searchConsoleTaskPath($this->attachSearchConsoleSources([['key' => $url]])[0]['fileId']);
+        $readonly = $path === null || !in_array($category, self::GSC_INDEX_FIXABLE, true);
+
+        return [$this->indexInstruction($category, $url, $path, $stored, $readonly, $locale), $path, $readonly];
+    }
+
+    /**
+     * Anweisung für eine nicht indexierte Seite: Googles Befund als Tatsachen,
+     * dann je Grund ein eigener Auftrag. Jeder schreibende Auftrag nennt den
+     * Fall, in dem der Ausschluss gewollt oder richtig ist — dann schreibt der
+     * Assistent nicht.
+     *
+     * @param array<string, mixed> $stored abgelegtes Ergebnis der URL-Prüfung
+     */
+    private function indexInstruction(string $category, string $url, ?string $path, array $stored, bool $readonly, string $locale): string
+    {
+        $en = str_starts_with(strtolower($locale), 'en');
+        $index = $stored['index'];
+        $file = $path !== null ? "`{$path}`" : ($en ? '(no source file found)' : '(keine Quelldatei gefunden)');
+
+        $lines = [];
+        $lines[] = $readonly
+            ? ($en
+                ? 'Find out why a page of this website is not in Google\'s index and explain what has to change where. You work read-only and write nothing.'
+                : 'Finde heraus, warum eine Seite dieser Webseite nicht in Googles Index steht, und erkläre, was wo zu ändern ist. Du arbeitest im Nur-Lese-Modus und schreibst nichts.')
+            : ($en
+                ? "A page of this website is not in Google's index. Find the cause and fix it in the content file {$file} — if it lies there."
+                : "Eine Seite dieser Webseite steht nicht in Googles Index. Finde die Ursache und behebe sie in der Content-Datei {$file} — sofern sie dort liegt.");
+        $lines[] = '';
+        $lines[] = $en ? '--- Google\'s finding (URL inspection) ---' : '--- Googles Befund (URL-Prüfung) ---';
+        $facts = [
+            [$en ? 'Page' : 'Seite', $url],
+            [$en ? 'Content file' : 'Content-Datei', $path],
+            [$en ? 'Inspected on' : 'Geprüft am', substr((string) ($stored['inspectedAt'] ?? ''), 0, 10)],
+            [$en ? 'State in Google\'s words' : 'Zustand in Googles Worten', $index['coverageState'] ?? null],
+            ['verdict', $index['verdict'] ?? null],
+            ['robotsTxtState', $index['robotsTxtState'] ?? null],
+            ['indexingState', $index['indexingState'] ?? null],
+            ['pageFetchState', $index['pageFetchState'] ?? null],
+            [$en ? 'Last crawl' : 'Letzter Abruf', $index['lastCrawlTime'] ?? ($en ? 'never' : 'noch nie')],
+            [$en ? 'Canonical declared by the page' : 'Von der Seite angegebene Canonical-Adresse', $index['userCanonical'] ?? null],
+            [$en ? 'Canonical selected by Google' : 'Von Google gewählte Canonical-Adresse', $index['googleCanonical'] ?? null],
+            [$en ? 'Listed in sitemaps known to Google' : 'In Google bekannten Sitemaps verzeichnet', ($index['sitemaps'] ?? []) === [] ? ($en ? 'no' : 'nein') : ($en ? 'yes' : 'ja')],
+            [$en ? 'Referring pages known to Google' : 'Google bekannte verweisende Seiten', (string) count($index['referringUrls'] ?? [])],
+        ];
+        foreach ($facts as [$label, $value]) {
+            if ($value !== null && $value !== '') {
+                $lines[] = $label . ': ' . $value;
+            }
+        }
+        $lines[] = $en ? '--- End of finding ---' : '--- Ende des Befunds ---';
+        $lines[] = '';
+
+        $de = [
+            'noindex' => "Die Seite verbietet ihre Aufnahme selbst („noindex“). Vorgehen: (1) lies die Content-Datei und suche im Front Matter nach der Ursache (Felder wie `robots`, `noindex`, `private`, `sitemap`, `_build`, `cascade`); (2) ist dort nichts, lies das Layout, das den Seitenkopf erzeugt, um zu sehen, welches Feld oder welche Bedingung das Robots-Meta-Tag setzt; (3) liegt die Ursache im Front Matter dieser Datei, entferne oder korrigiere genau dieses Feld mit replace_in_file.\nSchreibe NICHT, wenn die Seite erkennbar absichtlich ausgeschlossen ist (Danke-, Such-, Anmelde- oder Rechtsseite, interne Seite) — sage das stattdessen. Liegt die Ursache im Theme, in der Hugo-Konfiguration oder im HTTP-Kopf des Servers (indexingState BLOCKED_BY_HTTP_HEADER), schreibe ebenfalls nicht und erkläre, was wo zu ändern ist.",
+            'duplicate' => "Google hält eine andere Adresse für die maßgebliche Fassung und nimmt nur diese auf. Vorgehen: (1) lies die Content-Datei und — falls du sie im Projekt findest — die Quelldatei der von Google gewählten Adresse; (2) ordne den Fall ein:\n  (a) Die Datei gibt selbst eine Canonical-Adresse an (Front-Matter-Feld wie `canonical` oder `canonicalURL`), die auf die andere Seite zeigt: Ist das ein Versehen, korrigiere oder entferne das Feld.\n  (b) Die geprüfte Adresse ist ein Alias oder eine Weiterleitung der anderen Seite: Dann ist Googles Wahl richtig — schreibe nichts.\n  (c) Beide Seiten haben weitgehend denselben Inhalt: Grenze DIESE Seite inhaltlich klar ab (eigener Schwerpunkt, eigener Titel, eigene Beschreibung), oder empfiehl die Zusammenführung, wenn sie keinen eigenen Zweck hat.\n  (d) Die Adressen unterscheiden sich nur in der Schreibweise (Schrägstrich am Ende, http/https, www): Das ist Sache der Server- oder Hugo-Konfiguration — schreibe nichts und erkläre es.\nGeschrieben wird nur die genannte Content-Datei.",
+            'soft404' => "Die Seite wird ausgeliefert, wirkt auf Google aber wie eine Fehlerseite — meist, weil sie kaum eigenen Inhalt hat. Vorgehen: (1) lies die Content-Datei; (2) beurteile, ob sie für sich genommen einen Nutzen hat; (3) ist sie zu dünn, baue sie aus: klarer Titel, einleitender Absatz, der sagt, worum es geht, und die Inhalte, die ein Besucher hier erwartet.\nErfinde KEINE Tatsachen — nenne, was die Redaktion beisteuern muss. Ist die Seite ihrem Wesen nach leer (Platzhalter, leere Übersichts- oder Schlagwortseite), schreibe NICHT und empfiehl, sie zu füllen, zu entfernen oder bewusst auszuschließen.",
+            'other' => "Google hat die Seite gelesen, aber nicht aufgenommen. Meist hält Google den Inhalt für zu dünn, zu ähnlich zu anderen Seiten oder ohne eigenen Nutzen. Vorgehen: (1) lies die Content-Datei; (2) suche mit list_dir und read_file nach Seiten dieser Webseite mit sehr ähnlichem Thema; (3) verbessere die Seite: eigener Schwerpunkt, der sie von den ähnlichen Seiten unterscheidet, mehr Substanz an den dünnen Stellen, ein Titel und eine Beschreibung, die genau diesen Schwerpunkt benennen. Arbeite abschnittsweise mit replace_in_file.\nErfinde KEINE Tatsachen — nenne, was die Redaktion beisteuern muss. Ist die Seite ihrem Wesen nach dünn (Übersichts-, Schlagwort- oder Archivseite) oder bereits gut und eigenständig, schreibe NICHT; sage das und nenne, was sonst helfen kann (interne Verweise von wichtigen Seiten, Geduld bei neuen Seiten). Datumsfelder bleiben unverändert.",
+            'robots' => "Die robots.txt verbietet Google den Abruf. Suche die Quelle der robots.txt (eine Datei unter `static/`, eine Vorlage `layouts/robots.txt` oder `enableRobotsTXT` in der Hugo-Konfiguration) und nenne die Regel, die diese Adresse sperrt. Erkläre, wie sie zu ändern ist — oder dass die Sperre für diese Art von Seite sinnvoll ist.",
+            'notFound' => "Die Adresse steht in der Sitemap, der Server antwortet Google aber mit 404. Prüfe: Hat die Content-Datei ein Front Matter, das die Veröffentlichung verhindert oder die Adresse ändert (`draft`, `publishDate` in der Zukunft, `expiryDate`, `url`, `slug`, `aliases`)? Passt die Adresse zur Struktur der Webseite (Sprache, Abschnitt, Permalink-Regeln der Hugo-Konfiguration)? Ist beides in Ordnung, ist die wahrscheinlichste Ursache, dass die gebaute Webseite noch nicht veröffentlicht wurde — sage das.",
+            'serverError' => "Der Server hat Google beim Abruf mit einem Fehler geantwortet. Das liegt nicht am Inhalt. Prüfe kurz, ob an der Seite etwas Ungewöhnliches ist (sehr große Datei, besondere Ausgabeformate), und erkläre dann, dass die Ursache beim Webserver oder Hosting zu suchen ist und was dort zu prüfen wäre (Fehlerprotokoll, Erreichbarkeit zum Zeitpunkt des letzten Abrufs).",
+            'redirect' => "Die Adresse leitet fehlerhaft weiter (Schleife, zu lange Kette oder ungültiges Ziel). Suche im Projekt nach der Quelle der Weiterleitung: `aliases` im Front Matter dieser oder anderer Seiten, die auf diese Adresse zeigen, Weiterleitungsregeln in statischen Dateien (`_redirects`, `.htaccess`) oder in der Hugo-Konfiguration. Nenne die Stelle und was zu ändern ist.",
+            'forbidden' => "Der Server verlangt von Google eine Anmeldung oder verbietet den Abruf (401, 403 oder ein anderer 4xx-Fehler). Das liegt nicht am Inhalt. Suche im Projekt nach Zugriffsregeln (`.htaccess`, `_headers` oder ähnliche statische Dateien) und erkläre, was zu prüfen ist — oder dass der Schutz für diese Seite gewollt sein kann und sie dann nicht in die Sitemap gehört.",
+            'notCrawled' => "Google kennt die Adresse noch nicht oder hat sie noch nicht abgerufen. Prüfe: Ist die Seite neu (Datum im Front Matter)? Dann ist das für einige Tage normal. Suche mit den Lesewerkzeugen nach internen Verweisen auf die Seite (Menüs in der Konfiguration, Verweise in anderen Inhalten, Listen-Seiten) und nenne, von welchen bis zu drei Seiten ein Verweis sinnvoll wäre. Weise darauf hin, dass die Sitemap bei Google eingereicht sein sollte, wenn der Befund oben keine Sitemap nennt.",
+        ];
+        $enTexts = [
+            'noindex' => "The page itself forbids indexing (\"noindex\"). Steps: (1) read the content file and look for the cause in the front matter (fields such as `robots`, `noindex`, `private`, `sitemap`, `_build`, `cascade`); (2) if there is nothing, read the layout that renders the page head to see which field or condition sets the robots meta tag; (3) if the cause is in the front matter of this file, remove or correct exactly that field with replace_in_file.\nDo NOT write if the page is evidently excluded on purpose (thank-you, search, login or legal page, internal page) — say so instead. If the cause is in the theme, in the Hugo configuration or in the server's HTTP header (indexingState BLOCKED_BY_HTTP_HEADER), do not write either and explain what has to change where.",
+            'duplicate' => "Google regards another address as the canonical version and indexes only that one. Steps: (1) read the content file and — if you can find it in the project — the source file of the address Google selected; (2) classify the case:\n  (a) The file itself declares a canonical address (a front-matter field such as `canonical` or `canonicalURL`) pointing to the other page: if that is a mistake, correct or remove the field.\n  (b) The inspected address is an alias or redirect of the other page: then Google's choice is correct — write nothing.\n  (c) Both pages have largely the same content: clearly distinguish THIS page (its own focus, title and description), or recommend merging if it has no purpose of its own.\n  (d) The addresses differ only in spelling (trailing slash, http/https, www): that is a matter of the server or Hugo configuration — write nothing and explain it.\nOnly the content file named above is written.",
+            'soft404' => "The page is delivered but looks like an error page to Google — usually because it has hardly any content of its own. Steps: (1) read the content file; (2) judge whether it is useful on its own; (3) if it is too thin, expand it: a clear title, an opening paragraph that says what it is about, and the content a visitor expects here.\nDo NOT invent facts — name what the editor has to supply. If the page is empty by nature (placeholder, empty overview or tag page), do NOT write and recommend filling it, removing it or excluding it on purpose.",
+            'other' => "Google has read the page but did not index it. Usually Google considers the content too thin, too similar to other pages or without value of its own. Steps: (1) read the content file; (2) look for pages of this website on a very similar topic with list_dir and read_file; (3) improve the page: a focus of its own that sets it apart from the similar pages, more substance where it is thin, a title and description that name exactly this focus. Work section by section with replace_in_file.\nDo NOT invent facts — name what the editor has to supply. If the page is thin by nature (overview, tag or archive page) or already good and distinct, do NOT write; say so and name what else may help (internal links from important pages, patience with new pages). Leave date fields unchanged.",
+            'robots' => "robots.txt forbids Google to crawl the page. Find the source of robots.txt (a file under `static/`, a template `layouts/robots.txt` or `enableRobotsTXT` in the Hugo configuration) and name the rule that blocks this address. Explain how to change it — or that the block makes sense for this kind of page.",
+            'notFound' => "The address is in the sitemap, but the server answers Google with 404. Check: does the content file have front matter that prevents publishing or changes the address (`draft`, a `publishDate` in the future, `expiryDate`, `url`, `slug`, `aliases`)? Does the address fit the structure of the website (language, section, permalink rules of the Hugo configuration)? If both are fine, the most likely cause is that the built website has not been published yet — say so.",
+            'serverError' => "The server answered Google's request with an error. This is not caused by the content. Check briefly whether anything about the page is unusual (very large file, special output formats), then explain that the cause is to be found at the web server or hosting and what to check there (error log, availability at the time of the last crawl).",
+            'redirect' => "The address redirects incorrectly (loop, chain too long or invalid target). Search the project for the source of the redirect: `aliases` in the front matter of this or other pages pointing to this address, redirect rules in static files (`_redirects`, `.htaccess`) or in the Hugo configuration. Name the place and what has to change.",
+            'forbidden' => "The server requires Google to log in or forbids the request (401, 403 or another 4xx error). This is not caused by the content. Search the project for access rules (`.htaccess`, `_headers` or similar static files) and explain what to check — or that the protection may be intended for this page, in which case it does not belong in the sitemap.",
+            'notCrawled' => "Google does not know the address yet or has not crawled it. Check: is the page new (date in the front matter)? Then this is normal for a few days. Use the read tools to look for internal links to the page (menus in the configuration, links in other content, list pages) and name up to three pages from which a link would make sense. Point out that the sitemap should be submitted to Google if the finding above names no sitemap.",
+        ];
+        $task = ($en ? $enTexts : $de)[$category];
+        // Behebbarer Grund ohne Quelldatei: derselbe Auftrag, aber nur als Erklärung.
+        if ($readonly && in_array($category, self::GSC_INDEX_FIXABLE, true)) {
+            $task .= "\n" . ($en
+                ? 'No source file could be found for this address, so you cannot change anything: describe the cause and what would have to be changed.'
+                : 'Zu dieser Adresse ließ sich keine Quelldatei finden, du kannst also nichts ändern: Beschreibe die Ursache und was zu ändern wäre.');
+        }
+        $lines[] = $task;
+        $lines[] = '';
+        $lines[] = $en
+            ? 'In your reply, state the cause you found and what you changed or what has to be changed where. If you cannot determine the cause from the project, say so plainly instead of guessing. After a fix, Google needs days to weeks to crawl the page again.'
+            : 'Nenne in deiner Antwort die gefundene Ursache und was du geändert hast bzw. was wo zu ändern ist. Lässt sich die Ursache aus dem Projekt nicht bestimmen, sage das klar, statt zu raten. Nach einer Behebung braucht Google Tage bis Wochen, um die Seite erneut abzurufen.';
 
         return implode("\n", $lines);
     }

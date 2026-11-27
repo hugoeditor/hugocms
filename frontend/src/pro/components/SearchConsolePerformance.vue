@@ -16,6 +16,7 @@ import SearchConsoleTable from './SearchConsoleTable.vue'
 import SearchConsoleInspect from './SearchConsoleInspect.vue'
 import SearchConsoleSitemaps from './SearchConsoleSitemaps.vue'
 import SearchConsoleOpportunities from './SearchConsoleOpportunities.vue'
+import SearchConsoleIndexing from './SearchConsoleIndexing.vue'
 
 const { t, locale } = useI18n()
 const files = useFilesStore()
@@ -30,7 +31,7 @@ const DEVICES = ['', 'DESKTOP', 'MOBILE', 'TABLET']
 const METRICS = ['clicks', 'impressions', 'ctr', 'position']
 
 const metric = ref('clicks') // im Verlauf gezeigte Kennzahl
-const table = ref('queries') // 'queries' | 'pages' | 'opportunities' | 'inspect' | 'sitemaps'
+const table = ref('queries') // 'queries' | 'pages' | 'opportunities' | 'indexing' | 'inspect' | 'sitemaps'
 const inspector = ref(null)
 const showDays = ref(false) // Tageswerte als Tabelle statt als Diagramm
 const detailOpen = ref(false)
@@ -174,6 +175,24 @@ function closeGaps() {
   const page = gsc.detail.page
   detailOpen.value = false
   assistant.searchTask('gaps', { url: page }, gsc.filters, locale.value)
+}
+
+// Dasselbe als Vormerkung für den Hintergrundlauf der Content-Verbesserung.
+const gapsQueued = ref('') // Adresse, deren Lücken in dieser Sitzung vorgemerkt wurden
+async function queueGaps() {
+  const page = gsc.detail.page
+  error.value = null
+  try {
+    const res = await gsc.queueTasks([{ kind: 'gaps', url: page }], gsc.filters)
+    if (res.queued) gapsQueued.value = page
+    else {
+      detailOpen.value = false
+      error.value = t('errors.' + (res.failed?.[0]?.error ?? 'GSC-TASK-NO-SOURCE'), [page])
+    }
+  } catch (e) {
+    detailOpen.value = false
+    error.value = errorText(t, e)
+  }
 }
 
 async function showQueries(row) {
@@ -346,6 +365,9 @@ async function showQueries(row) {
           <button class="gsc-subtab" :class="{ active: table === 'opportunities' }" @click="table = 'opportunities'">
             <v-icon icon="mdi-lightbulb-on-outline" size="16" class="mr-1" />{{ $t('searchConsole.perf.tabOpportunities') }}
           </button>
+          <button class="gsc-subtab" :class="{ active: table === 'indexing' }" @click="table = 'indexing'">
+            <v-icon icon="mdi-database-check-outline" size="16" class="mr-1" />{{ $t('searchConsole.perf.tabIndexing') }}
+          </button>
           <button class="gsc-subtab" :class="{ active: table === 'inspect' }" @click="table = 'inspect'">
             <v-icon icon="mdi-database-search-outline" size="16" class="mr-1" />{{ $t('searchConsole.perf.tabInspect') }}
           </button>
@@ -355,6 +377,7 @@ async function showQueries(row) {
         </div>
         <SearchConsoleInspect v-if="table === 'inspect'" ref="inspector" @open-file="openFile" />
         <SearchConsoleSitemaps v-else-if="table === 'sitemaps'" />
+        <SearchConsoleIndexing v-else-if="table === 'indexing'" @open-file="openFile" @inspect="inspectRow" />
         <SearchConsoleOpportunities
           v-else-if="table === 'opportunities'"
           :formatters="formatters"
@@ -403,6 +426,16 @@ async function showQueries(row) {
           <span v-if="gsc.detail.gaps > 0">{{ $t('searchConsole.gaps.count', [gsc.detail.gaps]) }}</span>
           <span v-else>{{ $t('searchConsole.gaps.none') }}</span>
           <v-spacer />
+          <v-btn
+            v-if="auth.ai.enabled && gsc.detail.gaps > 0 && gsc.detail.fileId"
+            variant="text"
+            size="small"
+            :prepend-icon="gapsQueued === gsc.detail.page ? 'mdi-clock-check-outline' : 'mdi-clock-plus-outline'"
+            :disabled="gapsQueued === gsc.detail.page"
+            @click="queueGaps"
+          >
+            {{ $t(gapsQueued === gsc.detail.page ? 'searchConsole.queue.done' : 'searchConsole.queue.one') }}
+          </v-btn>
           <v-btn
             v-if="auth.ai.enabled && gsc.detail.gaps > 0 && gsc.detail.fileId"
             variant="tonal"

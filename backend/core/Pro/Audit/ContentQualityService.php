@@ -90,6 +90,95 @@ final class ContentQualityService
         return $entry;
     }
 
+    /** Höchstzahl vorgemerkter Search-Console-Aufträge je Datei. */
+    private const int MAX_SEARCH_TASKS = 6;
+
+    /**
+     * Merkt für eine Content-Datei einen Auftrag aus der Search Console vor
+     * (Art, Ziel, Filter — NICHT der Anweisungstext; den baut der Lauf frisch
+     * aus den dann aktuellen Daten). Der Auftrag steht neben einer etwaigen
+     * gewöhnlichen Vormerkung: `queued`, Score und Verbesserungs-Vermerk
+     * bleiben unberührt. Derselbe Auftrag (Art + Ziel) wird nicht doppelt
+     * abgelegt, sondern aufgefrischt.
+     *
+     * @param array{kind: string, url?: string, query?: string, days?: int, type?: string, device?: string, country?: string} $task
+     * @return array<string, mixed> der abgelegte Eintrag
+     */
+    public function queueSearchTask(string $fileId, array $task): array
+    {
+        $r = $this->resolver->resolve($fileId, true);
+        $mountName = $r['mount']->name();
+        $key = sha1($mountName . ':' . $r['rel']);
+
+        $entry = $this->read($this->pathFor($key));
+        if ($entry === null) {
+            $read = $this->files->readText($r['mount'], $r['abs']);
+            [$title, $body] = self::prepareBody((string) $read['content']);
+            // Neuer Eintrag ohne Prüfung und ohne gewöhnliche Vormerkung.
+            $entry = [
+                'key' => $key,
+                'mount' => $mountName,
+                'rel' => $r['rel'],
+                'title' => $title ?? (string) $read['name'],
+                'checkedAt' => null,
+                'model' => null,
+                'contentHash' => sha1($body),
+                'verdict' => null,
+            ];
+        }
+
+        $same = static fn (array $t): bool => ($t['kind'] ?? '') === $task['kind']
+            && ($t['url'] ?? '') === ($task['url'] ?? '') && ($t['query'] ?? '') === ($task['query'] ?? '');
+        $tasks = array_values(array_filter(
+            (array) ($entry['searchTasks'] ?? []),
+            static fn ($t): bool => is_array($t) && !$same($t),
+        ));
+        $tasks[] = $task + ['queuedAt' => gmdate('c')];
+        // Die ältesten fallen heraus — mehr als eine Handvoll Aufträge in
+        // einem Durchgang bearbeitet das Modell nicht mehr sorgfältig.
+        $entry['searchTasks'] = array_slice($tasks, -self::MAX_SEARCH_TASKS);
+        $entry['queuedAt'] ??= gmdate('c');
+
+        $this->persist($key, $entry);
+
+        return $entry;
+    }
+
+    /**
+     * Vorgemerkte Search-Console-Aufträge eines Eintrags (leer, wenn keine).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function searchTasks(string $key): array
+    {
+        $entry = $this->read($this->pathFor($key));
+
+        return array_values(array_filter((array) ($entry['searchTasks'] ?? []), 'is_array'));
+    }
+
+    /**
+     * Löscht die vorgemerkten Search-Console-Aufträge eines Eintrags — nach
+     * dem Lauf, gleich ob er etwas geschrieben hat: „nichts zu tun" ist ein
+     * Ergebnis und wird nicht wiederholt. Bestand der Eintrag nur wegen dieser
+     * Aufträge (nie geprüft, nie gewöhnlich vorgemerkt, nie verbessert),
+     * verschwindet er ganz; sonst bliebe ein leerer Eintrag in der Liste.
+     */
+    public function finishSearchTasks(string $key): void
+    {
+        $path = $this->pathFor($key);
+        $entry = $this->read($path);
+        if ($entry === null || !isset($entry['searchTasks'])) {
+            return;
+        }
+        unset($entry['searchTasks']);
+        if (($entry['verdict'] ?? null) === null && empty($entry['queued']) && empty($entry['improvedAt'])) {
+            @unlink($path);
+
+            return;
+        }
+        $this->persist($key, $entry);
+    }
+
     /**
      * Metadaten aller geprüften und aller vorgemerkten Seiten dieser Webseite,
      * neueste zuerst (ohne die ausführlichen Findings/Vorschläge). Vorgemerkte
@@ -123,6 +212,11 @@ final class ContentQualityService
                 // true, wenn ohne Prüfung zur Verbesserung vorgemerkt.
                 'queued' => (bool) ($entry['queued'] ?? false),
                 'hasInstruction' => trim((string) ($entry['userInstruction'] ?? '')) !== '',
+                // Vorgemerkte Aufträge aus der Search Console (nur ihre Arten).
+                'searchTasks' => array_values(array_map(
+                    static fn (array $t): string => (string) ($t['kind'] ?? ''),
+                    array_filter((array) ($entry['searchTasks'] ?? []), 'is_array'),
+                )),
                 'model' => $entry['model'] ?? null,
                 'contentHash' => $entry['contentHash'] ?? null,
                 'score' => $verdict['score'] ?? null,

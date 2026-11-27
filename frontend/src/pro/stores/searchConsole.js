@@ -39,6 +39,8 @@ export const useSearchConsoleStore = defineStore('searchConsole', {
     opportunities: { data: null, loading: false },
     // Eingereichte Sitemaps samt Abgleich mit der lokalen Sitemap.
     sitemaps: { data: null, loading: false },
+    // Indexierungs-Übersicht: Adressen der lokalen Sitemap mit Prüfstand.
+    index: { data: null, loading: false },
     _perfRun: 0, // Zähler: verwirft Antworten überholter Abrufe
     _countriesFor: '', // für welchen Zeitraum/Typ die Länderliste gilt
   }),
@@ -78,7 +80,8 @@ export const useSearchConsoleStore = defineStore('searchConsole', {
       this.countries = []
       this._countriesFor = ''
       this.filters.country = ''
-      this.detail = { page: '', rows: [], truncated: false, loading: false }
+      this.detail = { page: '', rows: [], truncated: false, loading: false, gaps: null, fileId: null }
+      this.index = { data: null, loading: false }
       this.inspect = { url: '', result: null, loading: false }
       this.sitemaps = { data: null, loading: false }
       this.opportunities = { data: null, loading: false }
@@ -159,6 +162,36 @@ export const useSearchConsoleStore = defineStore('searchConsole', {
       } finally {
         this.sitemaps.loading = false
       }
+    },
+
+    // Indexierungs-Übersicht aus der Ablage des Servers (kein Abruf bei Google).
+    async fetchIndex() {
+      this.index.loading = true
+      try {
+        this.index.data = await api.get('gscindex')
+      } finally {
+        this.index.loading = false
+      }
+    },
+
+    // Prüft das nächste Paket von Adressen (der Server wählt sie) und trägt die
+    // Ergebnisse in die Übersicht ein. Jede Prüfung zählt gegen Googles
+    // Tageskontingent. Antwort: { checked, pending, quota }.
+    async checkIndex({ all = false, locale = 'en' } = {}) {
+      const res = await api.post('gscindexcheck', { locale, ...(all ? { all: 1 } : {}) })
+      const data = this.index.data
+      if (data && res.checked?.length) {
+        const fresh = new Map(res.checked.map((e) => [e.url, e]))
+        data.entries = data.entries.map((e) => fresh.get(e.url) ?? e)
+      }
+      return res
+    },
+
+    // Merkt Aufträge für den Hintergrundlauf der Content-Verbesserung vor.
+    // tasks: [{ kind, url }] bzw. [{ kind, query }]; filters: die der Ansicht.
+    // Antwort: { queued, failed: [{ kind, target, error }] }.
+    async queueTasks(tasks, filters = {}) {
+      return api.post('gsctaskqueue', { ...filters, tasks })
     },
 
     // Suchanfragen einer einzelnen Seite, mit denselben Filtern.

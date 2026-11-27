@@ -44,6 +44,46 @@ watch(
   { immediate: true },
 )
 
+// --- Vormerken für den Hintergrundlauf ---------------------------------
+// Statt den Assistenten sofort zu starten, wird der Auftrag in die Arbeitsliste
+// der Content-Verbesserung gelegt; der Cron-Lauf erledigt ihn und legt das
+// Ergebnis als Entwurf zur Freigabe ab. Nur schreibende Arten — der
+// Abgrenzungsvorschlag (competing) hätte im Hintergrund keinen Leser.
+const QUEUE_KIND = { lowCtr: 'ctr', striking: 'striking', declining: 'declining' }
+const queuedKeys = ref(new Set()) // 'kind|Ziel' — in dieser Sitzung vorgemerkt
+const queueing = ref(false)
+const notice = ref(null)
+function fileOf(kind, row) {
+  return kind === 'striking' ? row.page?.fileId : row.fileId
+}
+function isQueued(kind, row) {
+  return queuedKeys.value.has(kind + '|' + row.key)
+}
+async function queue(kind, rows) {
+  const list = rows.filter((r) => fileOf(kind, r) && !isQueued(kind, r))
+  if (!list.length || queueing.value) return
+  error.value = null
+  notice.value = null
+  queueing.value = true
+  try {
+    const res = await gsc.queueTasks(
+      list.map((r) => (kind === 'striking' ? { kind, query: r.key } : { kind, url: r.key })),
+      gsc.filters,
+    )
+    const failed = new Set((res.failed ?? []).map((f) => f.target))
+    const next = new Set(queuedKeys.value)
+    for (const r of list) if (!failed.has(r.key)) next.add(kind + '|' + r.key)
+    queuedKeys.value = next
+    notice.value = failed.size
+      ? t('searchConsole.queue.resultFailed', [res.queued, failed.size])
+      : t('searchConsole.queue.result', [res.queued])
+  } catch (e) {
+    error.value = errorText(t, e)
+  } finally {
+    queueing.value = false
+  }
+}
+
 // Die vier Listen in fester Reihenfolge; `declining` fehlt ohne Vorzeitraum.
 const SECTIONS = [
   { id: 'lowCtr', icon: 'mdi-cursor-default-click-outline' },
@@ -82,6 +122,10 @@ function askAssistant(kind, row) {
       {{ error }}
     </v-alert>
 
+    <v-alert v-if="notice" type="success" density="compact" class="mb-3 nemo-alert" tile closable @click:close="notice = null">
+      {{ notice }}
+    </v-alert>
+
     <div v-if="gsc.opportunities.loading && !data" class="gsc-opp-loading">
       <v-progress-circular indeterminate size="28" width="3" color="primary" />
       <span>{{ $t('searchConsole.opp.loading') }}</span>
@@ -100,6 +144,15 @@ function askAssistant(kind, row) {
 
         <div v-if="open[sec.id]" class="gsc-opp-body">
           <p class="gsc-opp-rule">{{ $t(`searchConsole.opp.${sec.id}.rule`) }}</p>
+          <button
+            v-if="auth.ai.enabled && QUEUE_KIND[sec.id] && data[sec.id]?.length"
+            class="gsc-opp-queueall"
+            :disabled="queueing || !data[sec.id].some((r) => fileOf(QUEUE_KIND[sec.id], r) && !isQueued(QUEUE_KIND[sec.id], r))"
+            @click="queue(QUEUE_KIND[sec.id], data[sec.id])"
+          >
+            <v-icon icon="mdi-clock-plus-outline" size="16" />
+            {{ $t('searchConsole.queue.all') }}
+          </button>
 
           <!-- Ohne Vorzeitraum (12 Monate) gibt es keinen Vergleich. -->
           <p v-if="data[sec.id] === null" class="gsc-opp-empty">{{ $t('searchConsole.opp.noComparison') }}</p>
@@ -135,6 +188,15 @@ function askAssistant(kind, row) {
                     @click="askAssistant('ctr', row)"
                   >
                     <v-icon icon="mdi-auto-fix" size="16" />
+                  </button>
+                  <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn"
+                    :disabled="!fileOf('ctr', row) || isQueued('ctr', row) || queueing"
+                    :title="$t(isQueued('ctr', row) ? 'searchConsole.queue.done' : 'searchConsole.queue.one')"
+                    @click="queue('ctr', [row])"
+                  >
+                    <v-icon :icon="isQueued('ctr', row) ? 'mdi-clock-check-outline' : 'mdi-clock-plus-outline'" size="16" />
                   </button>
                   <button class="gsc-opp-btn" :title="$t('searchConsole.perf.showQueries')" @click="emit('show-queries', row)">
                     <v-icon icon="mdi-text-search" size="16" />
@@ -187,6 +249,15 @@ function askAssistant(kind, row) {
                     <v-icon icon="mdi-auto-fix" size="16" />
                   </button>
                   <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn"
+                    :disabled="!fileOf('striking', row) || isQueued('striking', row) || queueing"
+                    :title="$t(isQueued('striking', row) ? 'searchConsole.queue.done' : 'searchConsole.queue.one')"
+                    @click="queue('striking', [row])"
+                  >
+                    <v-icon :icon="isQueued('striking', row) ? 'mdi-clock-check-outline' : 'mdi-clock-plus-outline'" size="16" />
+                  </button>
+                  <button
                     class="gsc-opp-btn"
                     :disabled="!row.page?.fileId"
                     :title="row.page?.fileId ? $t('searchConsole.perf.openFile') : $t('searchConsole.perf.noFile')"
@@ -227,6 +298,15 @@ function askAssistant(kind, row) {
                     @click="askAssistant('declining', row)"
                   >
                     <v-icon icon="mdi-auto-fix" size="16" />
+                  </button>
+                  <button
+                    v-if="auth.ai.enabled"
+                    class="gsc-opp-btn"
+                    :disabled="!fileOf('declining', row) || isQueued('declining', row) || queueing"
+                    :title="$t(isQueued('declining', row) ? 'searchConsole.queue.done' : 'searchConsole.queue.one')"
+                    @click="queue('declining', [row])"
+                  >
+                    <v-icon :icon="isQueued('declining', row) ? 'mdi-clock-check-outline' : 'mdi-clock-plus-outline'" size="16" />
                   </button>
                   <button class="gsc-opp-btn" :title="$t('searchConsole.perf.inspect')" @click="emit('inspect', row)">
                     <v-icon icon="mdi-database-search-outline" size="16" />
@@ -325,6 +405,21 @@ function askAssistant(kind, row) {
 .gsc-opp-body { padding: 0 0 14px 26px; }
 .gsc-opp-rule { font-size: 0.82rem; color: var(--mint-text-muted); margin: 0 0 8px; }
 .gsc-opp-empty { font-size: 0.85rem; margin: 0; }
+.gsc-opp-queueall {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--mint-border);
+  border-radius: var(--mint-radius);
+  background: none;
+  font-size: 0.8rem;
+  color: var(--mint-text);
+  cursor: pointer;
+}
+.gsc-opp-queueall:hover:not(:disabled) { background: var(--mint-panel-hover); }
+.gsc-opp-queueall:disabled { color: #b6b6b3; cursor: default; }
 
 table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 th, td { padding: 5px 8px; border-bottom: 1px solid var(--mint-border); text-align: left; }

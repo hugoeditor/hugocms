@@ -100,6 +100,56 @@ The assistant's configured write mode applies. If it finds no sensible
 approach, it writes nothing and says why. The button is greyed out when no
 source file can be found for the address.
 
+## Handling tasks in the background
+
+Next to the magic wand there is a button with a clock: it does not start the
+assistant at once but queues the task for the background run of the content
+improvement. Each opportunity list also offers "Queue all for the background
+run".
+
+- The run handles the tasks under the same rules as the rest of the content
+  improvement: time window, daily amount and pause apply jointly.
+- The result is stored as a draft in the approval queue or is scheduled in
+  automatic mode.
+- The run works with the data current at that time. If the reason no longer
+  exists (the click-through rate is fine by now, the page is indexed), the
+  task is dropped without an AI call.
+- Several tasks for one file are handled in one pass.
+- If the assistant finds nothing to do, the task counts as done.
+
+Queued pages appear in the content quality list under "to improve", marked
+with the reason. The separation proposal and the pure explanations
+(stethoscope) cannot be queued — they only yield a text and remain immediate
+tasks.
+
+## Indexing
+
+The "Indexing" sub-tab shows which pages of the website are in Google's index
+and why the others are missing. Google's own "Page indexing" report is not
+available through the API; HugoCMS therefore inspects the addresses of its own
+sitemap one by one and groups them by reason.
+
+- **Requirement:** the website has been built and contains a sitemap.
+- **Start inspection:** HugoCMS inspects the addresses in small batches while
+  the view is open. You can stop at any time; the next start resumes there.
+- **What is inspected:** first pages without impressions that were never
+  inspected, then pages that are not indexed and whose result is older than
+  14 days. Pages with impressions count as indexed without inspection; tick
+  "also inspect pages with impressions" to include them.
+- **Quota:** Google allows 2,000 inspections per day and property. When it is
+  exhausted the run stops; the results remain stored.
+
+If the AI assistant is set up, every row that is not indexed carries a button.
+The magic wand lets the assistant find the cause and fix it in the source
+file — for "noindex", a different canonical address, "Soft 404" and "crawled,
+not indexed". The stethoscope explains for all other reasons (robots.txt, 404,
+server error, redirect, access, not crawled yet) where the cause lies and
+changes nothing.
+
+The overview only knows the addresses of your own sitemap. Addresses Google
+found by itself (old paths, variants with parameters) are shown only in the
+report in Search Console.
+
 ## Content gaps
 
 In the dialog "Queries of this page" and in the expanded Search Console line
