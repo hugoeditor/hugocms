@@ -2012,6 +2012,18 @@ final class Connector
             $argv[] = '--minify';
         }
 
+        // Inkrementeller Bau ([hugo] incremental): bin/hugo-inkrement rendert
+        // nur neue und geänderte Seiten samt ihrer Abhängigkeiten. Das geht nur
+        // direkt im Ziel — ein leeres Zwischenverzeichnis enthielte nur die
+        // gerenderten Seiten. Veraltete Dateien entfernt das Werkzeug selbst,
+        // --cleanDestinationDir entfällt. --wait: Ein von Hand gestarteter Lauf
+        // des Werkzeugs hält dessen eigene Sperre; darauf wird gewartet.
+        $incremental = $this->incrementalArgv($bin, $source, $dest);
+        if ($incremental !== null) {
+            $staged = null;
+            $argv = $incremental;
+        }
+
         $lock = $this->buildLock();
         $lock->acquire();
         try {
@@ -2082,6 +2094,34 @@ final class Connector
         } finally {
             $lock->release();
         }
+    }
+
+    /**
+     * Aufruf des inkrementellen Baus, wenn die Webseite ihn eingeschaltet hat
+     * ([hugo] incremental) und Werkzeug und python3 vorhanden sind — sonst
+     * null, dann läuft der gewöhnliche vollständige Bau.
+     *
+     * @return ?list<string> Programm und Argumente
+     */
+    private function incrementalArgv(string $bin, string $source, string $dest): ?array
+    {
+        if (empty($this->hugo['incremental'])) {
+            return null;
+        }
+        $tool = __DIR__ . '/../../bin/hugo-inkrement/hugo-inkrement.py';
+        $python = function_exists('exec') ? trim((string) @exec('command -v python3 2>/dev/null')) : '';
+        if (!is_file($tool) || $python === '') {
+            $this->logger->warning('Inkrementeller Bau eingeschaltet, aber '
+                . (is_file($tool) ? 'python3 fehlt' : 'bin/hugo-inkrement fehlt') . ' — es wird vollständig gebaut.');
+
+            return null;
+        }
+        $argv = [$python, (string) realpath($tool), '-s', $source, '-d', $dest, '--hugo', $bin, '--wait'];
+        if (!empty($this->hugo['minify'])) {
+            array_push($argv, '--', '--minify');
+        }
+
+        return $argv;
     }
 
     /**

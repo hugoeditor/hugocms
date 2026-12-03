@@ -1,0 +1,5 @@
+{{- /* hugo-inkrement: Menüeintrag samt Untereinträgen als Text für den Fingerabdruck */ -}}
+{{- range . -}}
+[{{ .Identifier }}|{{ .Name }}|{{ .URL }}|{{ .Weight }}|{{ .Parent }}|{{ .Title }}|{{ .Pre }}|{{ .Post }}
+{{- with .Children }}{{ partial "hugoinkrement-menu.html" . }}{{ end }}]
+{{- end -}}

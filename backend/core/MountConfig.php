@@ -38,6 +38,9 @@ use HugoCMS\FileManager\Exception\ApiException;
  *   clean       (optional) true = --cleanDestinationDir. VORSICHT: entfernt
  *               im Ziel alles Nicht-Generierte — auch eine dort liegende
  *               Installation (edit/, cms-api/). Standard: false.
+ *   incremental (optional) true = inkrementeller Bau über bin/hugo-inkrement
+ *               (nur geänderte Seiten rendern, direkt ins Ziel, ohne
+ *               Zwischenverzeichnis). Braucht python3. Standard: false.
  *
  * Reservierte Sektion [seo_report] (kein Mount): Ausschlüsse des SEO-Berichts,
  * die NUR für diese Webseite gelten. Sie ERGÄNZEN die fest verdrahteten
@@ -647,7 +650,7 @@ final class MountConfig
      * bleibt nutzbar, nur „build“ steht nicht zur Verfügung. Das Hugo-Programm
      * (bin) wird hier NICHT gelesen; es steht zentral in der hugocms.ini.
      *
-     * @return ?array{source: string, destination: string, minify: bool, clean: bool}
+     * @return ?array{source: string, destination: string, minify: bool, clean: bool, incremental: bool}
      */
     private static function hugoSection(array $section, string $baseDir): ?array
     {
@@ -667,6 +670,7 @@ final class MountConfig
             'destination' => $destination,
             'minify' => (bool) ($section['minify'] ?? false),
             'clean' => (bool) ($section['clean'] ?? false),
+            'incremental' => (bool) ($section['incremental'] ?? false),
         ];
     }
 

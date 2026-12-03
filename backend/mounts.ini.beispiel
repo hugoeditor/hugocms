@@ -45,6 +45,10 @@
 ;   • clean       (optional) true = --cleanDestinationDir. VORSICHT: entfernt
 ;                 im Ziel alles Nicht-Generierte — auch eine dort liegende
 ;                 Installation (edit/, cms-api/). Standard: false.
+;   • incremental (optional) true = inkrementeller Bau: Es werden nur neue und
+;                 geänderte Seiten samt ihrer Abhängigkeiten gerendert, direkt
+;                 im Ziel (kein Zwischenverzeichnis). Braucht python3; Regeln
+;                 und Grenzen: bin/hugo-inkrement/README.md. Standard: false.
 ; install.sh trägt die Sektion bei der Einrichtung automatisch ein.
 ; ===========================================================================
 

@@ -473,6 +473,7 @@ source = /var/www/kunde-a               ; Hugo-Projektverzeichnis
 destination = /var/www/kunde-a/public   ; optional, Standard: <source>/public
 minify = true                           ; optional: hugo --minify
 clean = true                            ; optional: --cleanDestinationDir (Vorsicht, siehe unten)
+incremental = true                      ; optional: nur geänderte Seiten rendern (bin/hugo-inkrement/README.md)
 ```
 
 Aufgerufen wird `hugo -s <source> -d <destination>`, optional ergänzt um

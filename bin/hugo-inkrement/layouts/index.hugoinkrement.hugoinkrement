@@ -1,0 +1,30 @@
+{{- /* hugo-inkrement: Manifest der Webseite, eine JSON-Zeile je Sprache und je Seite.
+       Hugo meldet darin selbst, was das Werkzeug sonst raten müsste: logischer Pfad,
+       Quelldatei, Ausgabeadressen, Terme, Übersetzungen. Die Datei wird nach dem
+       Lauf aus dem Ziel entfernt. Sprachen können eigene outputs haben; geschrieben
+       wird deshalb nur von der ersten Sprache, deren Startseite dieses Format trägt. */ -}}
+{{- $first := "" -}}
+{{- range .AllTranslations }}{{ if and (not $first) (.OutputFormats.Get "hugoinkrement") }}{{ $first = .Language.Lang }}{{ end }}{{ end -}}
+{{- if eq $first .Language.Lang -}}
+{{- $taxes := dict -}}
+{{- range .AllTranslations -}}
+{{- $t := slice }}{{ range $plural, $_ := .Site.Taxonomies }}{{ $t = $t | append $plural }}{{ end -}}
+{{- $taxes = merge $taxes (dict .Language.Lang $t) -}}
+{{- $menus := "" -}}
+{{- range $name, $menu := .Site.Menus }}{{ $menus = printf "%s<%s>%s" $menus $name (partial "hugoinkrement-menu.html" $menu) }}{{ end -}}
+{{- dict "t" "site" "lang" .Language.Lang "hugo" hugo.Version "env" hugo.Environment "base" .Site.BaseURL "menus" (sha256 $menus) "taxes" $t | jsonify }}
+{{ end -}}
+{{- range .AllTranslations }}{{ range .Site.Pages -}}
+{{- $p := . -}}
+{{- $o := slice }}{{ range .OutputFormats }}{{ $o = $o | append (dict "u" .RelPermalink "s" .MediaType.FirstSuffix.Suffix) }}{{ end -}}
+{{- $terms := slice }}{{ if .File }}{{ range (index $taxes .Language.Lang) }}{{ range $p.GetTerms . }}{{ $terms = $terms | append .Path }}{{ end }}{{ end }}{{ end -}}
+{{- $tr := slice }}{{ range .Translations }}{{ if ne .Path $p.Path }}{{ $tr = $tr | append .Path }}{{ end }}{{ end -}}
+{{- $d := dict "l" .Language.Lang "p" .Path "k" .Kind "o" $o -}}
+{{- with .File }}{{ $d = merge $d (dict "f" .Filename) }}{{ end -}}
+{{- with $terms }}{{ $d = merge $d (dict "m" .) }}{{ end -}}
+{{- with $tr }}{{ $d = merge $d (dict "r" .) }}{{ end -}}
+{{- with .Aliases }}{{ $d = merge $d (dict "a" .) }}{{ end -}}
+{{- if not .ExpiryDate.IsZero }}{{ $d = merge $d (dict "x" .ExpiryDate.Unix) }}{{ end -}}
+{{- $d | jsonify }}
+{{ end }}{{ end -}}
+{{- end -}}
