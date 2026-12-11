@@ -670,7 +670,8 @@ final class MountConfig
             'destination' => $destination,
             'minify' => (bool) ($section['minify'] ?? false),
             'clean' => (bool) ($section['clean'] ?? false),
-            'incremental' => (bool) ($section['incremental'] ?? false),
+            // filter_var: auch "false" in Anführungszeichen gilt als aus.
+            'incremental' => filter_var($section['incremental'] ?? false, FILTER_VALIDATE_BOOLEAN),
         ];
     }
 

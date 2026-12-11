@@ -2108,20 +2108,55 @@ final class Connector
         if (empty($this->hugo['incremental'])) {
             return null;
         }
-        $tool = __DIR__ . '/../../bin/hugo-inkrement/hugo-inkrement.py';
-        $python = function_exists('exec') ? trim((string) @exec('command -v python3 2>/dev/null')) : '';
-        if (!is_file($tool) || $python === '') {
+        [$tool, $python] = $this->incrementalTool();
+        if ($tool === null || $python === null) {
             $this->logger->warning('Inkrementeller Bau eingeschaltet, aber '
-                . (is_file($tool) ? 'python3 fehlt' : 'bin/hugo-inkrement fehlt') . ' — es wird vollständig gebaut.');
+                . ($tool !== null ? 'python3 fehlt' : 'bin/hugo-inkrement fehlt') . ' — es wird vollständig gebaut.');
 
             return null;
         }
-        $argv = [$python, (string) realpath($tool), '-s', $source, '-d', $dest, '--hugo', $bin, '--wait'];
+        $argv = [$python, $tool, '-s', $source, '-d', $dest, '--hugo', $bin, '--wait'];
         if (!empty($this->hugo['minify'])) {
             array_push($argv, '--', '--minify');
         }
 
         return $argv;
+    }
+
+    /**
+     * Werkzeug und Python des inkrementellen Baus; je null, wenn es fehlt.
+     *
+     * @return array{0: ?string, 1: ?string} Pfad des Werkzeugs, Pfad von python3
+     */
+    private function incrementalTool(): array
+    {
+        $tool = __DIR__ . '/../../bin/hugo-inkrement/hugo-inkrement.py';
+        $python = function_exists('exec') ? trim((string) @exec('command -v python3 2>/dev/null')) : '';
+
+        return [
+            is_file($tool) ? (string) realpath($tool) : null,
+            $python !== '' ? $python : null,
+        ];
+    }
+
+    /**
+     * Stand des inkrementellen Baus für die Projekteinstellungen:
+     *   ok        einstellbar und lauffähig
+     *   no-hugo   die Mount-Datei hat keine [hugo]-Sektion mit source — der
+     *             Schalter hätte keine Wirkung und ist gesperrt
+     *   no-tool   bin/hugo-inkrement fehlt — es würde vollständig gebaut
+     *   no-python python3 fehlt — es würde vollständig gebaut
+     *
+     * @param array<string, array<string, string>> $raw Mount-Datei ({@see Config::raw})
+     */
+    private function incrementalState(array $raw): string
+    {
+        if (trim((string) ($raw['hugo']['source'] ?? '')) === '') {
+            return 'no-hugo';
+        }
+        [$tool, $python] = $this->incrementalTool();
+
+        return $tool === null ? 'no-tool' : ($python === null ? 'no-python' : 'ok');
     }
 
     /**
@@ -3703,7 +3738,7 @@ final class Connector
      * — zum Vorbefüllen des Dialogs „Projekteinstellungen". Gegenstück zu
      * {@see cmdConfig}, das die globale hugocms.ini liest. Geliefert werden nur
      * Felder, die der Dialog auch schreiben darf: Die Mount-Sektionen selbst,
-     * [hugo] und die Lizenz bleiben außen vor.
+     * die Pfade aus [hugo] und die Lizenz bleiben außen vor.
      *
      * @return array<string, mixed>
      */
@@ -3755,6 +3790,10 @@ final class Connector
             'shop' => $this->shopConfigState(),
             // Vorgabe-Zielformat beim Hochladen von Bildern (leer = beibehalten).
             'imageUploadFormat' => $this->images['uploadFormat'],
+            // Inkrementeller Bau ([hugo] incremental) und ob er hier
+            // einstellbar und lauffähig ist ({@see incrementalState}).
+            'incremental' => filter_var($raw['hugo']['incremental'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            'incrementalState' => $this->incrementalState($raw),
         ];
     }
 
@@ -3789,6 +3828,14 @@ final class Connector
             'git' => $gitSection,
             'images' => $uploadFormat === '' ? null : ['upload_format' => $uploadFormat],
         ]);
+        // [hugo] incremental: nur dieser eine Schlüssel — source, destination
+        // und der Rest der Sektion bleiben wörtlich stehen. Fehlt das Feld in
+        // der Anfrage (ältere Oberfläche) oder die Sektion, ändert sich nichts.
+        if (array_key_exists('incremental', $request)
+            && trim((string) (Config::raw($this->mountsPath)['hugo']['source'] ?? '')) !== '') {
+            $incremental = filter_var($request['incremental'], FILTER_VALIDATE_BOOLEAN);
+            Config::setSectionKey($this->mountsPath, 'hugo', 'incremental', $incremental ? 'true' : null);
+        }
         // Für den weiteren Verlauf DIESES Requests sofort wirksam (der Audit
         // liest die Ausschlüsse aus dem Connector, nicht erneut aus der Datei).
         $this->seoReportSite = [
@@ -3802,6 +3849,9 @@ final class Connector
         $this->cronPause = $reloaded['cron'];
         $this->gitAuto = $reloaded['git'];
         $this->images = $reloaded['images'];
+        if ($this->hugo !== null && isset($reloaded['hugo']['incremental'])) {
+            $this->hugo['incremental'] = $reloaded['hugo']['incremental'];
+        }
         $this->logger->info('Projekteinstellungen aktualisiert (projectreconfigure).');
 
         return ['ok' => true];

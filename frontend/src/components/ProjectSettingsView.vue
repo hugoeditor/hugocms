@@ -48,6 +48,12 @@ const pauseBuild = ref(false)
 const pauseImprove = ref(false)
 const pauseHealthcheck = ref(false)
 
+// Inkrementeller Bau ([hugo] incremental der Mount-Datei). incrementalState
+// meldet, ob der Schalter wirkt: ok, no-hugo (keine [hugo]-Sektion — gesperrt),
+// no-tool / no-python (eingeschaltet würde trotzdem vollständig gebaut).
+const incremental = ref(false)
+const incrementalState = ref('ok')
+
 // Vorgabe-Zielformat im Upload-Dialog für Bilder ('' = Format beibehalten).
 // Auswahl nur aus dem, was GD des Servers schreiben kann (auth.imageFormats).
 const imageUploadFormat = ref('')
@@ -393,6 +399,8 @@ watch(model, async (open) => {
     pauseImprove.value = !!cfg.pauseImprove
     pauseHealthcheck.value = !!cfg.pauseHealthcheck
     imageUploadFormat.value = cfg.imageUploadFormat ?? ''
+    incremental.value = !!cfg.incremental
+    incrementalState.value = cfg.incrementalState ?? 'ok'
     autoCommit.value = !!cfg.autoCommit
     commitMessage.value = cfg.commitMessage ?? ''
     commitMessagePending.value = cfg.commitMessagePending ?? ''
@@ -448,6 +456,7 @@ async function submit() {
       pauseImprove: pauseImprove.value,
       pauseHealthcheck: pauseHealthcheck.value,
       imageUploadFormat: imageUploadFormat.value,
+      incremental: incremental.value,
       autoCommit: autoCommit.value,
       commitMessage: commitMessage.value,
       commitMessagePending: commitMessagePending.value,
@@ -622,6 +631,41 @@ async function submit() {
         :persistent-hint="!auth.imageFormats?.length"
         class="mb-2"
       />
+
+      <!-- Veröffentlichen: inkrementeller Bau. Ohne [hugo]-Sektion in der
+           Mount-Datei gesperrt; fehlt das Werkzeug oder python3, bleibt der
+           Schalter bedienbar, der Hinweis nennt aber den vollständigen Bau. -->
+      <v-divider class="my-4" />
+      <div class="text-subtitle-2 mb-1">{{ $t('projectConfig.publishSection') }}</div>
+      <div class="text-caption text-medium-emphasis mb-2">
+        {{ $t('projectConfig.incrementalHint') }}
+      </div>
+      <v-switch
+        v-model="incremental"
+        :label="$t('projectConfig.incremental')"
+        :disabled="incrementalState === 'no-hugo'"
+        color="primary"
+        density="compact"
+        hide-details
+      />
+      <v-alert
+        v-if="incrementalState === 'no-hugo'"
+        type="info"
+        density="compact"
+        variant="tonal"
+        class="mt-2"
+      >
+        {{ $t('projectConfig.incrementalNoHugo') }}
+      </v-alert>
+      <v-alert
+        v-else-if="incremental && incrementalState !== 'ok'"
+        type="warning"
+        density="compact"
+        variant="tonal"
+        class="mt-2"
+      >
+        {{ $t(incrementalState === 'no-python' ? 'projectConfig.incrementalNoPython' : 'projectConfig.incrementalNoTool') }}
+      </v-alert>
 
       <!-- Cron-Aufgaben pausieren. Der Systemstatus verweist zum Umstellen
            hierher; ein pausiertes Skript prüft das beim Start und tut

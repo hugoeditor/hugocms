@@ -46,6 +46,9 @@ source = /pfad/zum/projekt
 incremental = true
 ```
 
+Dieselbe Einstellung schaltet die Oberfläche unter Projekteinstellungen →
+„Inkrementell veröffentlichen“.
+
 Veröffentlichen-Knopf, Cron und Shop-Anbindung bauen dann über dieses
 Werkzeug. Gebaut wird direkt im Ziel, das Zwischenverzeichnis entfällt
 (siehe Grenzen). Fehlt `python3`, baut HugoCMS wie bisher vollständig.

@@ -633,6 +633,61 @@ final class Config
         self::atomicWrite($configPath, $content);
     }
 
+    /**
+     * Setzt oder entfernt EINEN Schlüssel einer vorhandenen Sektion; alle
+     * anderen Zeilen der Datei (auch die übrigen der Sektion samt Kommentaren)
+     * bleiben wörtlich erhalten. Für Sektionen, die nicht als Ganzes aus einem
+     * Formular stammen — etwa [hugo] der Mount-Konfiguration, deren Pfade der
+     * Dialog nicht kennt. $value = null entfernt den Schlüssel. Der Wert wird
+     * OHNE Anführungszeichen geschrieben (true bleibt ein Wahrheitswert).
+     *
+     * @return bool false, wenn die Sektion fehlt (dann wird nichts geschrieben)
+     */
+    public static function setSectionKey(string $configPath, string $section, string $key, ?string $value): bool
+    {
+        if (preg_match('/^[A-Za-z0-9_]+$/', $key) !== 1
+            || ($value !== null && preg_match('/^[A-Za-z0-9_.\/-]+$/', $value) !== 1)) {
+            throw new ApiException('ECONFIG', 500, 'CONFIG-WRITE-FAILED');
+        }
+        $existing = is_file($configPath) ? (string) @file_get_contents($configPath) : '';
+        $section = strtolower($section);
+
+        $out = [];
+        $inSection = false;
+        $found = false;
+        // Stelle hinter der letzten belegten Zeile der Sektion — dort kommt ein
+        // neuer Schlüssel hin, vor die Leerzeilen zur nächsten Sektion.
+        $insertAt = null;
+        foreach (preg_split('/\r\n|\r|\n/', $existing) ?: [] as $line) {
+            if (preg_match('/^\s*\[(.+?)\]\s*$/', $line, $m) === 1) {
+                $inSection = strtolower(trim($m[1])) === $section;
+                $found = $found || $inSection;
+                $out[] = $line;
+                if ($inSection) {
+                    $insertAt = count($out);
+                }
+                continue;
+            }
+            if ($inSection && preg_match('/^\s*' . preg_quote($key, '/') . '\s*=/i', $line) === 1) {
+                continue; // alte Zeile des Schlüssels entfällt
+            }
+            $out[] = $line;
+            if ($inSection && trim($line) !== '') {
+                $insertAt = count($out);
+            }
+        }
+        if (!$found) {
+            return false;
+        }
+        if ($value !== null) {
+            array_splice($out, (int) $insertAt, 0, [$key . ' = ' . $value]);
+        }
+
+        self::atomicWrite($configPath, rtrim(implode("\n", $out)) . "\n");
+
+        return true;
+    }
+
     /** Serialisiert eine Sektion; alle Werte werden in "..." gesetzt. */
     private static function serializeSection(string $name, array $values): string
     {
