@@ -69,6 +69,21 @@ HT
     if [ -L "$base/$API_DIR/$BACKEND_LINK" ]; then
         rm "$base/$API_DIR/$BACKEND_LINK"
     fi
+
+    # Run as root: hand the delivered files to the owner of the base directory.
+    # Otherwise edit/ belongs to root inside a publish directory owned by the
+    # web server. HugoCMS builds into a staging directory and swaps it with the
+    # publish directory; it can then no longer remove the replaced tree
+    # (.public.previous), and every following build fails with
+    # HUGO-PUBLISH-FAILED.
+    if [ "$(id -u)" = 0 ]; then
+        local owner
+        owner="$(stat -c '%U:%G' "$base")"
+        if [ "$owner" != "root:root" ]; then
+            chown -R "$owner" "$base/$EDIT_DIR"
+            chown "$owner" "$base/$API_DIR" "$base/$API_DIR/index.php" "$base/$API_DIR/.htaccess"
+        fi
+    fi
 }
 
 # Reads the value of a key within an INI section. Comments (;) and surrounding
