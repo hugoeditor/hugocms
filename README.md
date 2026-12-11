@@ -376,6 +376,7 @@ du fasst es nie von Hand an:
 scripts/packaging.sh              # bauen, committen UND pushen (Standard)
 scripts/packaging.sh --no-push    # bauen und committen, aber nicht pushen
 scripts/packaging.sh --no-commit  # nur bauen; danach 'git status' des Release-Repos
+scripts/packaging.sh --dev        # Teststand: wie --no-commit --skip-audit
 ```
 
 Die Commit-Message wird aus dem Quell-Commit abgeleitet (z. B. `Release aus
@@ -397,7 +398,7 @@ Auslieferungs-Repos). Zu beachten:
   `git checkout <vorheriger Commit> -- app backend bin index.php`.
 - Die Oberfläche der einzelnen Webseiten erneuert danach `bin/update.sh --no-pull`.
 - Mit `--no-push` bleibt ein Teststand auf dem Rechner, bis er sich bewährt hat.
-- `HUGOCMS_PKG_REPO=/pfad/zur/kopie scripts/packaging.sh --no-commit` baut
+- `HUGOCMS_PKG_REPO=/pfad/zur/kopie scripts/packaging.sh --dev` baut
   probehalber in ein anderes Verzeichnis.
 
 ### Webseite einrichten: `bin/install.sh`

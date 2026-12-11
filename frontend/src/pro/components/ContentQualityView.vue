@@ -18,6 +18,7 @@ import { useHelpStore } from '../../stores/help'
 import { errorText } from '../../i18n/apiMessage'
 import AuditSeverityChip from './AuditSeverityChip.vue'
 import AuditIssueTable from './AuditIssueTable.vue'
+import { modelLabel } from '../../util/aiModels'
 
 const { t, locale } = useI18n()
 // Auf schmalen Schirmen (Smartphone) verkleinern sich die Aktions-Buttons unten
@@ -417,7 +418,7 @@ async function diagnoseIssue(issue) {
           <div class="text-caption text-medium-emphasis mt-4">
             <template v-if="entry.checkedAt">
               {{ $t('contentQuality.checkedAt', [formatDate(entry.checkedAt)]) }}
-              <template v-if="entry.model"> · {{ entry.model }}</template>
+              <template v-if="entry.model"> · {{ modelLabel(entry.model) }}</template>
               <span v-if="entry.truncated"> · {{ $t('contentQuality.truncated') }}</span>
             </template>
             <template v-else-if="entry.queuedAt">

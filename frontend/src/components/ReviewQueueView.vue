@@ -18,6 +18,7 @@ import { errorText } from '../i18n/apiMessage'
 import { api, apiUrl } from '../api/client'
 import { lineDiff } from '../util/lineDiff'
 import { useConfirm } from '../util/confirm'
+import { modelLabel } from '../util/aiModels'
 
 const { t, locale } = useI18n()
 const { smAndDown } = useDisplay()
@@ -237,7 +238,7 @@ async function previewDraft() {
               <span>{{ originLabel(store.current) }}</span>
               <span v-if="store.current.isNew" class="ml-2">· {{ $t('review.newPage') }}</span>
               <span v-if="store.current.createdAt" class="ml-2">· {{ formatDate(store.current.createdAt) }}</span>
-              <span v-if="store.current.model" class="ml-2">· {{ store.current.model }}</span>
+              <span v-if="store.current.model" class="ml-2">· {{ modelLabel(store.current.model) }}</span>
             </div>
 
             <!-- Bereits terminiert: Hinweis, dass die alte Fassung bis dahin online bleibt. -->

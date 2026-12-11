@@ -13,6 +13,7 @@ import { useHelpStore } from '../stores/help'
 import { errorText } from '../i18n/apiMessage'
 import { useConfirm } from '../util/confirm'
 import { buildNumber } from '../util/version'
+import { modelLabel } from '../util/aiModels'
 
 // Version/Copyright — früher ein eigener Dialog (Klick auf die Marke), jetzt
 // hier ganz oben im Systemstatus. URLs sprachunabhängig.
@@ -667,7 +668,7 @@ async function runUpdate(scope) {
                 <div class="st-row-sub">
                   <template v-if="!keys[row.id]?.configured">{{ $t('status.keys.missing') }}</template>
                   <template v-else-if="row.id === 'ai'">
-                    {{ $t('status.keys.models', [keys.ai.model, keys.ai.modelCron]) }}
+                    {{ $t('status.keys.models', [modelLabel(keys.ai.model), modelLabel(keys.ai.modelCron)]) }}
                   </template>
                   <template v-else-if="row.id === 'mail'">
                     {{ $t('status.keys.mailTarget', [keys.mail.host, keys.mail.to]) }}

@@ -6,7 +6,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { errorText } from '../i18n/apiMessage'
-import { AI_MODELS, DEFAULT_AI_MODEL } from '../util/aiModels'
+import { AI_MODELS, DEFAULT_AI_MODEL, modelItems } from '../util/aiModels'
 import OverlayView from './OverlayView.vue'
 
 const { t } = useI18n()
@@ -64,12 +64,13 @@ const modelsLoading = ref(false)
 const aiModelItems = computed(() => {
   const list = [...aiModels.value]
   if (aiModel.value && !list.includes(aiModel.value)) list.unshift(aiModel.value)
-  return list
+  // Anzeigename als Titel, Kennung als Wert.
+  return modelItems(list)
 })
 // Auswahl für Cron/Audit: zusätzlich die Option „wie Assistenten-Modell“ (leer).
 const aiSubModels = computed(() => [
   { value: '', title: t('aiConfig.modelSame') },
-  ...aiModelItems.value.map((m) => ({ value: m, title: m })),
+  ...aiModelItems.value,
 ])
 
 // Modell-Liste bei der API abfragen und in die INI schreiben. Nutzt den

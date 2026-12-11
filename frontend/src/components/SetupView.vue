@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { errorText } from '../i18n/apiMessage'
-import { AI_MODELS, DEFAULT_AI_MODEL } from '../util/aiModels'
+import { AI_MODELS, DEFAULT_AI_MODEL, modelItems } from '../util/aiModels'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 
 const { t } = useI18n()
@@ -30,9 +30,10 @@ const aiModel = ref(defaults.aiModel ?? DEFAULT_AI_MODEL)
 const aiModelCron = ref(defaults.aiModelCron ?? '')
 const aiModelAudit = ref(defaults.aiModelAudit ?? '')
 const aiWriteMode = ref(defaults.aiWriteMode ?? 'confirm')
-const aiModels = AI_MODELS
+// Auswahlfelder zeigen den Anzeigenamen, der Wert bleibt die Kennung.
+const aiModels = modelItems(AI_MODELS)
 // Auswahl für Cron/Audit: zusätzlich die Option „wie Assistenten-Modell“ (leer).
-const aiSubModels = [{ value: '', title: t('aiConfig.modelSame') }, ...aiModels.map((m) => ({ value: m, title: m }))]
+const aiSubModels = [{ value: '', title: t('aiConfig.modelSame') }, ...aiModels]
 const writeModeItems = ['readonly', 'confirm', 'auto'].map((v) => ({ value: v, title: t(`assistant.mode.${v}`) }))
 
 // Der Verzeichnis-/Logging-Abschnitt ist standardmäßig eingeklappt; die

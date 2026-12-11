@@ -10,7 +10,7 @@ import { errorText } from '../i18n/apiMessage'
 import { lineDiff } from '../util/lineDiff'
 import { flushEditor } from '../util/editorBridge'
 import { useVoiceInput } from '../util/voiceInput'
-import { AI_MODELS } from '../util/aiModels'
+import { AI_MODELS, modelLabel } from '../util/aiModels'
 
 const { t, locale } = useI18n()
 const auth = useAuthStore()
@@ -329,7 +329,7 @@ watch(
               :title="$t('assistant.model')"
             >
               <v-icon icon="mdi-brain" size="x-small" start />
-              {{ activeModel }}
+              {{ modelLabel(activeModel) }}
               <v-icon icon="mdi-menu-down" size="x-small" end />
             </v-chip>
           </template>
@@ -343,7 +343,7 @@ watch(
               @click="assistant.model = null"
             >
               <v-list-item-title>{{ $t('assistant.useConfigured') }}</v-list-item-title>
-              <v-list-item-subtitle>{{ auth.ai?.model || AI_MODELS[0] }}</v-list-item-subtitle>
+              <v-list-item-subtitle>{{ modelLabel(auth.ai?.model || AI_MODELS[0]) }}</v-list-item-subtitle>
             </v-list-item>
             <v-divider />
             <v-list-item
@@ -352,7 +352,7 @@ watch(
               :active="assistant.model === m"
               @click="assistant.model = m"
             >
-              <v-list-item-title>{{ m }}</v-list-item-title>
+              <v-list-item-title>{{ modelLabel(m) }}</v-list-item-title>
             </v-list-item>
           </v-list>
         </v-menu>

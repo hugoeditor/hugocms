@@ -51,6 +51,9 @@
 #                             'git status' des Release-Repos).
 #   packaging.sh --skip-audit Sicherheitsprüfung der Abhängigkeiten auslassen
 #                             (mit den anderen Flags kombinierbar).
+#   packaging.sh --dev        Entwicklungs-/Teststand: fasst --no-commit und
+#                             --skip-audit zusammen — nur bauen, ohne
+#                             Sicherheitsprüfung, weder committen noch pushen.
 # Ohne Flag wird also committet UND gepusht.
 #
 # Vor dem Build prüft 'npm audit' die Laufzeit-Abhängigkeiten des Frontends
@@ -86,7 +89,8 @@ for arg in "$@"; do
         --no-commit)  DO_COMMIT=0; DO_PUSH=0 ;;
         --no-push)    DO_PUSH=0 ;;
         --skip-audit) DO_AUDIT=0 ;;
-        -h|--help) echo "Aufruf: $0 [--no-commit | --no-push] [--skip-audit]"; exit 0 ;;
+        --dev)        DO_COMMIT=0; DO_PUSH=0; DO_AUDIT=0 ;;
+        -h|--help) echo "Aufruf: $0 [--no-commit | --no-push] [--skip-audit] [--dev]"; exit 0 ;;
         *) echo "Unbekannte Option: $arg" >&2; exit 1 ;;
     esac
 done
