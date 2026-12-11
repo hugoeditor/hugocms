@@ -30,6 +30,19 @@
 #                             index.php eine eigene Fassung mit absolutem require
 #                             auf das Release-backend/ — ohne Symlink.)
 #
+# Laufende Installation im Auslieferungs-Repo: Das Verzeichnis darf zugleich
+# eine laufende HugoCMS-Installation sein (Test unter echten Bedingungen). Ihre
+# Betriebsdaten bleiben bei jedem Lauf unangetastet — sie werden weder gelöscht
+# noch überschrieben noch in den Rechten verändert (Liste: PROTECT_BACKEND
+# weiter unten, dazu bin/hugo/). Dieselbe Liste hält gleichnamige
+# Entwicklungsdateien des Quell-Repos aus dem Paket heraus; versioniert wird
+# davon nichts (.gitignore des Auslieferungs-Repos). Der neue Code ist nach dem
+# Lauf sofort für alle Webseiten dieser Installation aktiv; die Oberfläche der
+# einzelnen Webseiten erneuert danach bin/update.sh --no-pull.
+#
+# Die Umgebungsvariable HUGOCMS_PKG_REPO legt ein anderes Zielverzeichnis fest
+# (Vorgabe ./hugocms-release) — etwa für einen Probelauf gegen eine Kopie.
+#
 # Aufruf:
 #   packaging.sh              bauen, im Release-Repo committen UND pushen
 #                             (Standard; Commit-Message aus dem Quell-Commit).
@@ -80,7 +93,7 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-PKG_REPO="$PROJECT_DIR/hugocms-release"
+PKG_REPO="${HUGOCMS_PKG_REPO:-$PROJECT_DIR/hugocms-release}"
 # Die Paketdateien liegen direkt im Repo-Wurzelverzeichnis (kein hugocms/).
 PKG="$PKG_REPO"
 
@@ -100,6 +113,46 @@ if [ ! -d "$PKG_REPO/.git" ]; then
     echo "   gebaut werden kann."
     echo "   Einrichtung siehe README.md, Abschnitt 'Auslieferungs-Repo'."
     exit 1
+fi
+
+# 0a. Betriebsdaten einer laufenden Installation schützen. Die Liste gilt
+#     relativ zu backend/ und dient rsync als Ausschluss: Was hier steht, wird
+#     aus dem Quell-Repo nicht kopiert UND im Ziel nicht gelöscht. Die Schritte
+#     3 und 5b gleichen deshalb ab, statt zu löschen und neu zu kopieren —
+#     ohne rsync wird nicht gebaut.
+PROTECT_BACKEND=(
+    '/hugocms.ini'         # Anmeldung, Sitzung, Log, Pfad zu Hugo
+    '/mounts.ini'          # Rückfall-Mount-Konfiguration
+    '/mounts/*.ini'        # Einstellungen der einzelnen Webseiten
+    '/users/'              # Benutzerkonten
+    '/var/'                # Sitzungen, Baustände, Cron, Shop-Anbindung, Berichte
+    '/log/'                # Logdateien
+    '/custom/custom.php'   # anwenderspezifischer Bootstrap
+    '*.bak'                # Sicherungskopien der Konfiguration
+)
+if ! command -v rsync >/dev/null 2>&1; then
+    echo "❌ rsync fehlt — es wird für das Abgleichen des Pakets gebraucht. Abbruch."
+    exit 1
+fi
+RSYNC_PROTECT=()
+for rule in "${PROTECT_BACKEND[@]}"; do
+    RSYNC_PROTECT+=( "--exclude=$rule" )
+done
+
+# Läuft im Ziel eine Installation? Dann nach dem Abgleich den bisherigen
+# Eigentümer von backend/ wiederherstellen (Schritt 6) — als root kopierte
+# Dateien gehörten sonst root, und der Webserver könnte seine Konfiguration
+# nicht mehr schreiben.
+LIVE=0
+LIVE_OWNER=""
+if [ -f "$PKG/backend/hugocms.ini" ] || compgen -G "$PKG/backend/mounts/*.ini" >/dev/null; then
+    LIVE=1
+    LIVE_OWNER="$(stat -c '%U:%G' "$PKG/backend")"
+    echo "ℹ️  Laufende Installation im Paketverzeichnis erkannt — Betriebsdaten bleiben erhalten:"
+    echo "   backend/hugocms.ini, backend/mounts.ini, backend/mounts/*.ini, backend/users/,"
+    echo "   backend/var/, backend/log/, backend/custom/custom.php, *.bak, bin/hugo/"
+    echo "   Der neue Code ist nach diesem Lauf sofort für alle Webseiten aktiv."
+    echo ""
 fi
 
 # 0b. Alte Struktur (hugocms/-Zwischenordner) entfernen, falls noch vorhanden.
@@ -500,9 +553,9 @@ echo ""
 #    Installationsroutine auf den URL-Pfad abgebildet. Frühere edit/ bzw.
 #    hugocms-app/ werden mit entfernt.
 echo "2. Client  -> $PKG/app"
-rm -rf "$PKG/edit" "$PKG/hugocms-app" "$PKG/app"
+rm -rf "$PKG/edit" "$PKG/hugocms-app"
 mkdir -p "$PKG/app"
-cp -r "$PROJECT_DIR/frontend/dist/." "$PKG/app/"
+rsync -rlpt --delete "$PROJECT_DIR/frontend/dist/" "$PKG/app/"
 
 # 2b. Header-Steuerung fürs App-Verzeichnis (Apache). Die App-Hülle wird unter
 #     /edit/ ausgeliefert; install.sh kopiert app/ dorthin (cp -a, inkl. Dot-
@@ -584,36 +637,45 @@ cat > "$PKG/app/assets/.htaccess" <<'HT'
 </IfModule>
 HT
 
-# 3. Backend übernehmen (backend/) — vollständig ersetzen.
+# 3. Backend übernehmen (backend/) — abgleichen: Neues und Geändertes kommt
+#    hinzu, im Quell-Repo Entferntes fällt weg. Ausgenommen sind in BEIDEN
+#    Richtungen die Betriebsdaten (PROTECT_BACKEND, Schritt 0a).
 #    Enthält die Kern-Bibliothek unter core/ (inkl. autoload.php + hugocms.php),
 #    die Bootstrap-Vorlage unter custom/custom.php.beispiel sowie die ini-
 #    Vorlagen direkt in backend/ — alles kommt automatisch mit und wird nicht
 #    mehr separat kopiert.
 echo "3. Backend -> $PKG/backend"
-rm -rf "$PKG/backend"
 mkdir -p "$PKG/backend"
-cp -r "$PROJECT_DIR/backend/." "$PKG/backend/"
+rsync -rlpt --delete "${RSYNC_PROTECT[@]}" "$PROJECT_DIR/backend/" "$PKG/backend/"
 
 # 4. Laufzeit-/Installationsverzeichnisse unter backend/ sicherstellen (Inhalt
-#    unversioniert). Beim Backend-Kopieren (Schritt 3) mitgewanderte
-#    Entwicklungsinhalte (Logdatei, Session-Dateien, site-spezifische
-#    mounts/<hash>.ini) sowie aus dem früheren Layout verbliebene log/ und var/
-#    im Paket-Wurzelverzeichnis werden entfernt.
+#    unversioniert). Entwicklungsinhalte des Quell-Repos (Logdatei, Session-
+#    Dateien, site-spezifische mounts/<hash>.ini) kommen gar nicht erst mit
+#    (Schritt 3); vorhandene Inhalte im Ziel bleiben stehen. Entfernt werden
+#    nur aus dem früheren Layout verbliebene log/ und var/ im Paket-
+#    Wurzelverzeichnis.
 echo "4. Laufzeitverzeichnisse sicherstellen (backend/log/, backend/var/sessions/, backend/mounts/; .htaccess für log/ und var/)"
-rm -rf "$PKG/backend/log" "$PKG/backend/var" "$PKG/log" "$PKG/var"
-rm -f "$PKG/backend/mounts/"*.ini
+rm -rf "$PKG/log" "$PKG/var"
 mkdir -p "$PKG/backend/log" "$PKG/backend/var/sessions" "$PKG/backend/mounts"
 touch "$PKG/backend/log/.gitkeep" "$PKG/backend/var/sessions/.gitkeep" "$PKG/backend/mounts/.gitkeep"
 
-# 4b. Live-Instanzkonfiguration darf NIEMALS ins Release: hugocms.ini enthält
-#     den Passwort-Hash, mounts.ini die instanzspezifischen Pfade. Beim
-#     vollständigen Kopieren (Schritt 3) wandern sie mit, obwohl sie im Quell-
-#     Repo als *.ini/*.bak gitignored sind. Es bleiben ausschließlich die
-#     *.beispiel-Vorlagen. Eine frische Installation läuft so ins Setup statt
-#     fremde Konfiguration zu erben.
-echo "4b. Instanzkonfiguration entfernen (nur *.beispiel bleibt)"
-rm -f "$PKG/backend/hugocms.ini" "$PKG/backend/mounts.ini"
-find "$PKG/backend" -name '*.bak' -type f -delete
+# 4b. Instanzkonfiguration darf NIEMALS ins Release: hugocms.ini enthält den
+#     Passwort-Hash, mounts.ini die instanzspezifischen Pfade. Die des Quell-
+#     Repos kopiert Schritt 3 nicht mit; die einer hier laufenden Installation
+#     bleibt liegen, wird aber nicht versioniert (.gitignore des Auslieferungs-
+#     Repos: *.ini, *.bak, backend/users/, backend/var/, backend/log/). Die
+#     Prüfung unten bricht ab, falls Git eine solche Datei doch verfolgt —
+#     sonst ginge sie mit dem nächsten Push hinaus.
+echo "4b. Instanzkonfiguration: nicht im Paket, nicht versioniert"
+TRACKED_PRIVATE="$(git -C "$PKG_REPO" ls-files -- \
+    'backend/hugocms.ini' 'backend/mounts.ini' 'backend/mounts/*.ini' 'backend/users' \
+    'backend/custom/custom.php' '*.bak' 2>/dev/null || true)"
+if [ -n "$TRACKED_PRIVATE" ]; then
+    echo "❌ Das Auslieferungs-Repo verfolgt Instanzkonfiguration:"
+    printf '   %s\n' $TRACKED_PRIVATE
+    echo "   Mit 'git rm --cached' aus dem Repo nehmen, dann erneut bauen. Abbruch."
+    exit 1
+fi
 cat > "$PKG/backend/log/.htaccess" <<'HT'
 # Apache: kein direkter Zugriff auf Logdateien.
 # Nginx wertet diese Datei NICHT aus — dort den location-Block aus
@@ -648,9 +710,9 @@ cp "$PROJECT_DIR/index.php" "$PKG/index.php"
 #     Git-Hooks bleiben ebenfalls draußen: Sie gehören zur Entwicklung an
 #     HugoCMS, im Auslieferungs-Repo wird nicht committet.
 echo "5b. bin -> $PKG/bin (ohne Hugo-Binary und Git-Hooks)"
-rm -rf "$PKG/bin"
-cp -r "$PROJECT_DIR/bin" "$PKG/bin"
-rm -rf "$PKG/bin/hugo" "$PKG/bin/hooks"
+mkdir -p "$PKG/bin"
+rsync -rlpt --delete --exclude='/hugo/' --exclude='/hooks/' "$PROJECT_DIR/bin/" "$PKG/bin/"
+rm -rf "$PKG/bin/hooks"
 chmod +x "$PKG/bin/"*.sh 2>/dev/null || true
 
 # 5c. Lizenzdateien ausliefern. LICENSE nennt die Zweiteilung (Kern AGPL,
@@ -671,9 +733,24 @@ if ! ls "$PKG/app/assets/pro-"*.js >/dev/null 2>&1; then
     exit 1
 fi
 
-# 6. Berechtigungen vereinheitlichen
-find "$PKG/app" "$PKG/backend" -type d -exec chmod 775 {} \; 2>/dev/null || true
-find "$PKG/app" "$PKG/backend" -type f -exec chmod 664 {} \; 2>/dev/null || true
+# 6. Berechtigungen vereinheitlichen — ohne die Betriebsdaten: Deren Rechte
+#    (hugocms.ini und Benutzerdateien etwa 640) setzt die Installation selbst.
+PROTECTED_FIND=(
+    -path "$PKG/backend/var" -o -path "$PKG/backend/log" -o -path "$PKG/backend/users"
+    -o -path "$PKG/backend/hugocms.ini" -o -path "$PKG/backend/mounts.ini"
+    -o -path "$PKG/backend/mounts/*.ini" -o -path "$PKG/backend/custom/custom.php"
+    -o -name '*.bak'
+)
+find "$PKG/app" "$PKG/backend" \( "${PROTECTED_FIND[@]}" \) -prune -o -type d -exec chmod 775 {} + 2>/dev/null || true
+find "$PKG/app" "$PKG/backend" \( "${PROTECTED_FIND[@]}" \) -prune -o -type f -exec chmod 664 {} + 2>/dev/null || true
+
+# 6b. Laufende Installation: Der Code unter backend/ gehört wieder dem
+#     bisherigen Eigentümer. Nur als root nötig und möglich; die Betriebsdaten
+#     bleiben auch hier außen vor.
+if [ "$LIVE" = 1 ] && [ "$(id -u)" = 0 ] && [ "$LIVE_OWNER" != "root:root" ]; then
+    echo "6b. Eigentümer von backend/ -> $LIVE_OWNER (wie vor dem Lauf)"
+    find "$PKG/backend" \( "${PROTECTED_FIND[@]}" \) -prune -o -exec chown -h "$LIVE_OWNER" {} +
+fi
 
 echo ""
 echo "========================================="

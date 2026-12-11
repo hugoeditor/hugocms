@@ -434,31 +434,33 @@ final class Config
      * Drei Aufgaben können getrennte Modelle nutzen: der interaktive Assistent
      * (`model`), der Cron-Verbesserer (`model_cron`) und die
      * Content-Qualitätsprüfung (`model_audit`). `model_cron`/`model_audit`
-     * fallen bei leerem Wert auf `model` zurück, `model` auf claude-opus-5 —
+     * fallen bei leerem Wert auf `model` zurück, `model` auf AiModels::DEFAULT —
      * so laufen bestehende Installationen mit nur `model` unverändert weiter.
      *
      * `models` (kommagetrennt) überschreibt die Auswahlliste der Oberfläche;
      * leer = die fest verdrahtete Liste des Clients gilt. Der Aktualisieren-
      * Knopf im Konfigurationsdialog schreibt hierher, was /v1/models liefert.
+     * Nicht unterstützte Einträge fallen heraus.
      *
-     * `force_thinking` / `force_thinking_cron` erzwingen adaptives Thinking für
-     * den interaktiven Assistenten (`model`) bzw. den Cron-Verbesserer
-     * (`model_cron`) — getrennt, weil dort verschiedene Modelle stehen können.
-     * Standard aus: dann entscheidet die Positivliste in AssistantService,
-     * welche Modelle es können. Wer ein neues, noch unbekanntes Modell einträgt,
-     * das adaptives Thinking kann, schaltet das hier ein (schlägt das Modell es
-     * doch aus, gibt es einen Fehler und man nimmt es wieder heraus). `model_audit`
-     * hat keinen Schalter — die Content-Qualitätsprüfung nutzt kein Thinking.
+     * Angenommen werden nur die unterstützten Modelle ({@see AiModels}).
+     * Kennungen älterer Generationen aus bestehenden Installationen
+     * (claude-opus-5, claude-sonnet-5, claude-haiku-4-5 …) werden beim Lesen
+     * auf das aktuelle Modell ihrer Reihe abgebildet; die Datei selbst bleibt
+     * dabei unverändert. Die früheren Schalter `force_thinking` /
+     * `force_thinking_cron` haben keine Wirkung mehr — alle unterstützten
+     * Modelle denken adaptiv.
      *
-     * @return array{apiKey: ?string, model: string, modelCron: string, modelAudit: string, writeMode: string, forceThinking: bool, forceThinkingCron: bool, models: list<string>}
+     * @return array{apiKey: ?string, model: string, modelCron: string, modelAudit: string, writeMode: string, models: list<string>}
      */
     private static function aiSection(mixed $section): array
     {
         $section = is_array($section) ? $section : [];
         $apiKey = trim((string) ($section['api_key'] ?? ''));
-        $model = trim((string) ($section['model'] ?? '')) ?: 'claude-opus-5';
-        $modelCron = trim((string) ($section['model_cron'] ?? '')) ?: $model;
-        $modelAudit = trim((string) ($section['model_audit'] ?? '')) ?: $model;
+        $model = AiModels::resolve((string) ($section['model'] ?? ''));
+        $modelCron = trim((string) ($section['model_cron'] ?? ''));
+        $modelCron = $modelCron === '' ? $model : AiModels::resolve($modelCron);
+        $modelAudit = trim((string) ($section['model_audit'] ?? ''));
+        $modelAudit = $modelAudit === '' ? $model : AiModels::resolve($modelAudit);
         $writeMode = strtolower(trim((string) ($section['write_mode'] ?? 'confirm')));
         if (!in_array($writeMode, ['readonly', 'confirm', 'auto'], true)) {
             $writeMode = 'confirm';
@@ -470,32 +472,21 @@ final class Config
             'modelCron' => $modelCron,
             'modelAudit' => $modelAudit,
             'writeMode' => $writeMode,
-            // Config schreibt Werte gequotet ("false") — deshalb filter_var,
-            // sonst wäre der String "false" wahr.
-            'forceThinking' => filter_var($section['force_thinking'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'forceThinkingCron' => filter_var($section['force_thinking_cron'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'models' => self::normalizeModels($section['models'] ?? ''),
         ];
     }
 
     /**
-     * Zerlegt eine kommagetrennte Modell-Liste in ihre Einträge: leert
-     * Leerraum, wirft Leereinträge und Doppelte weg. Leere Eingabe → leere
-     * Liste (die Oberfläche nutzt dann ihre eigene Liste).
+     * Zerlegt eine kommagetrennte Modell-Liste in ihre Einträge und behält
+     * nur die unterstützten Modelle ({@see AiModels::filter}), ohne Doppelte.
+     * Leere Eingabe oder kein unterstützter Eintrag → leere Liste (die
+     * Oberfläche nutzt dann ihre eigene Liste).
      *
      * @return list<string>
      */
     public static function normalizeModels(mixed $value): array
     {
-        $models = [];
-        foreach (explode(',', (string) $value) as $entry) {
-            $id = trim($entry);
-            if ($id !== '' && !in_array($id, $models, true)) {
-                $models[] = $id;
-            }
-        }
-
-        return $models;
+        return AiModels::filter(explode(',', (string) $value));
     }
 
     /**

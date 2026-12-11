@@ -2381,7 +2381,7 @@ trait ProCommands
             return ['candidates' => count($work), 'dryRun' => true, 'processed' => $preview];
         }
 
-        $service = $this->assistantService('auto', $this->ai['modelCron'], 'cron', (bool) $this->ai['forceThinkingCron']);
+        $service = $this->assistantService('auto', $this->ai['modelCron'], 'cron');
         $processed = [];
         // Gezählt werden KI-Läufe, nicht Listeneinträge: Ein Eintrag, dessen
         // Search-Console-Auftrag gegenstandslos geworden ist, kostet keinen
@@ -3968,7 +3968,7 @@ trait ProCommands
         // Hat der Benutzer die Bestätigungen für diese Reihe vorab erteilt,
         // gilt das auch für die folgenden Dateien — sonst fragte der Sammellauf
         // bei jeder neuen Datei erneut.
-        return $this->assistantService(null, null, 'ai', null, null, !empty($request['autoConfirm']))->run(
+        return $this->assistantService(null, null, 'ai', null, !empty($request['autoConfirm']))->run(
             [['role' => 'user', 'content' => $this->fixManyInstruction($path, $issues, $report, $locale)]],
             null,
             $locale,

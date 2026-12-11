@@ -35,7 +35,7 @@ final class ContentQualityService
     private const int MAX_BODY_CHARS = 24000;
 
     /** Antwortlänge des Modells. */
-    private const int MAX_TOKENS = 2000;
+    private const int MAX_TOKENS = 8000;
 
     /** Erlaubtes Format eines Eintragsschlüssels (sha1). */
     private const string KEY_PATTERN = '/^[a-f0-9]{40}$/';
@@ -433,8 +433,19 @@ final class ContentQualityService
     // --- LLM ----------------------------------------------------------------
 
     /**
-     * Ein einziger, strukturierter Modellaufruf. Das erzwungene Werkzeug
-     * report_quality garantiert eine schema-konforme Antwort.
+     * Ein einziger, strukturierter Modellaufruf. Die Antwort kommt über das
+     * Werkzeug report_quality; `strict` in der Werkzeugdefinition sichert das
+     * Schema.
+     *
+     * Die unterstützten Modelle (AiModels::SUPPORTED) lehnen ein ERZWUNGENES
+     * Werkzeug (tool_choice tool/any) mit einem 400 ab. Deshalb `auto` plus
+     * ausdrückliche Anweisung im Systemprompt; `disable_parallel_tool_use`
+     * hält es bei höchstens einem Aufruf. Antwortet das Modell dennoch ohne
+     * Werkzeug, greift der Fehler am Ende der Methode.
+     *
+     * Thinking lässt sich bei diesen Modellen nicht (durchgehend) abschalten
+     * und zählt gegen max_tokens — daher der niedrige Aufwand (die Aufgabe ist
+     * eine Bewertung, kein Agentenlauf) und der Spielraum in MAX_TOKENS.
      *
      * @return array<string, mixed>
      */
@@ -442,8 +453,8 @@ final class ContentQualityService
     {
         $lang = str_starts_with(strtolower($locale), 'en') ? 'en' : 'de';
         $system = $lang === 'en'
-            ? 'You are an experienced editorial and SEO proofreader. Assess ONLY the page text supplied by the user. Do not invent facts and do not assume content that is not present. Report your assessment via the report_quality tool. Write all free-text fields in English.'
-            : 'Du bist ein erfahrener Redaktions- und SEO-Lektor. Bewerte AUSSCHLIESSLICH den vom Nutzer gelieferten Seitentext. Erfinde keine Fakten und unterstelle keine nicht vorhandenen Inhalte. Melde deine Bewertung über das Werkzeug report_quality. Formuliere alle Freitextfelder auf Deutsch.';
+            ? 'You are an experienced editorial and SEO proofreader. Assess ONLY the page text supplied by the user. Do not invent facts and do not assume content that is not present. Always answer by calling the report_quality tool exactly once; never answer in plain text. Write all free-text fields in English.'
+            : 'Du bist ein erfahrener Redaktions- und SEO-Lektor. Bewerte AUSSCHLIESSLICH den vom Nutzer gelieferten Seitentext. Erfinde keine Fakten und unterstelle keine nicht vorhandenen Inhalte. Antworte immer mit genau einem Aufruf des Werkzeugs report_quality, nie als Fließtext. Formuliere alle Freitextfelder auf Deutsch.';
 
         $userText = ($lang === 'en' ? "Title: " : "Titel: ") . $title . "\n\n" . $body;
 
@@ -455,7 +466,8 @@ final class ContentQualityService
                 ['role' => 'user', 'content' => $userText],
             ],
             'tools' => [self::toolDef()],
-            'tool_choice' => ['type' => 'tool', 'name' => 'report_quality'],
+            'tool_choice' => ['type' => 'auto', 'disable_parallel_tool_use' => true],
+            'output_config' => ['effort' => 'low'],
         ];
 
         $response = $this->client->createMessage($payload);

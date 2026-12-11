@@ -23,18 +23,24 @@ const files = useFilesStore()
 // falsch: Das fröre den damaligen Standard ein, und eine spätere Änderung in
 // der Konfiguration käme nie beim Assistenten an, weil der Client den
 // Store-Wert bei jedem Zug als Übersteuerung mitschickt.
-const activeModel = computed(() => assistant.model ?? (auth.ai?.model || AI_MODELS[0]))
+// Eine Sitzungswahl, die nicht (mehr) zu den unterstützten Modellen gehört,
+// zählt wie „nichts gewählt“ — das Backend verwirft sie ebenso.
+const activeModel = computed(
+  () => (AI_MODELS.includes(assistant.model) ? assistant.model : null) ?? (auth.ai?.model || AI_MODELS[0]),
+)
 const activeWriteMode = computed(() => assistant.writeMode ?? (auth.ai?.writeMode || 'confirm'))
 
 const writeModes = ['readonly', 'confirm', 'auto']
 
 // Auswählbare Modelle: die in der hugocms.ini hinterlegte Liste ([ai] models),
-// sonst die mitgelieferte, plus ein evtl. abweichend konfiguriertes Modell
-// (damit es nicht aus der Auswahl fällt).
+// sonst die mitgelieferte, plus das konfigurierte Modell, falls es in der
+// hinterlegten Liste fehlt (etwa weil der Schlüssel beim Abruf dafür noch
+// nicht freigeschaltet war). Andere als die unterstützten Modelle kommen
+// nicht vor — das Backend liefert und nimmt nur diese.
 const modelItems = computed(() => {
   const list = auth.ai?.models?.length ? [...auth.ai.models] : [...AI_MODELS]
   for (const m of [auth.ai?.model, activeModel.value]) {
-    if (m && !list.includes(m)) list.unshift(m)
+    if (m && AI_MODELS.includes(m) && !list.includes(m)) list.unshift(m)
   }
   return list
 })

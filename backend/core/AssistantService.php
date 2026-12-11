@@ -54,10 +54,6 @@ final class AssistantService
      *        Entwürfe an (gestaffelte Veröffentlichung), in `confirm` wählt der
      *        Benutzer je Schreibvorgang mit der Antwort `draft`. null → kein
      *        Entwurfsweg (kein Hugo-Projekt, also kein draft/publishDate).
-     * @param bool $forceAdaptiveThinking Erzwingt adaptives Thinking auch für
-     *        Modelle außerhalb der Positivliste (globale Einstellung [ai]
-     *        force_thinking). Für ein Modell, das es doch nicht kann, lehnt die
-     *        API dann mit einem Fehler ab.
      * @param bool $autoConfirm Vorab erteilte Bestätigung („nicht mehr fragen"):
      *        Im Modus `confirm` läuft der Loop durch, statt vor jeder
      *        Schreibaktion anzuhalten. Bewusst KEIN Wechsel auf den Modus
@@ -78,7 +74,6 @@ final class AssistantService
         private readonly ?\Closure $fileReport = null,
         private readonly ?\Closure $onWrite = null,
         private readonly ?\Closure $draftSink = null,
-        private readonly bool $forceAdaptiveThinking = false,
         private readonly bool $autoConfirm = false,
     ) {
     }
@@ -118,13 +113,13 @@ final class AssistantService
                 // Bestätigungsablauf (immer genau eine pending Aktion).
                 'tool_choice' => ['type' => 'auto', 'disable_parallel_tool_use' => true],
             ];
-            // Adaptives Thinking gibt es erst ab der 4.6-Generation. Ältere
-            // Modelle (z. B. das günstige claude-haiku-4-5 als model_cron)
-            // lehnen den Parameter mit einem 400 ab — deshalb nur setzen, wenn
-            // das gewählte Modell es kann.
-            if ($this->supportsAdaptiveThinking($this->model)) {
-                $payload['thinking'] = ['type' => 'adaptive'];
-            }
+            // Alle unterstützten Modelle (AiModels::SUPPORTED) denken adaptiv;
+            // bei Opus 5.5 und Fable 5.2 lässt es sich gar nicht abschalten.
+            // Der Aufwand steht ausdrücklich auf `high`: Ohne Angabe gälte je
+            // nach Modell `medium` oder `high`, der Assistent soll sich aber
+            // über alle vier Modelle gleich verhalten.
+            $payload['thinking'] = ['type' => 'adaptive'];
+            $payload['output_config'] = ['effort' => 'high'];
             $response = $this->client->createMessage($payload);
 
             $content = is_array($response['content'] ?? null) ? $response['content'] : [];
@@ -175,33 +170,6 @@ final class AssistantService
         $messages[] = ['role' => 'assistant', 'content' => [['type' => 'text', 'text' => $note]]];
 
         return $this->result($messages, $note, $actions, null, true);
-    }
-
-    /**
-     * Kann das Modell adaptives Thinking (thinking.type=adaptive)? Das gibt es
-     * erst ab der 4.6-Generation (Opus 5 und 4.6/4.7/4.8, Sonnet 5/4.6,
-     * Fable/Mythos 5);
-     * ältere Modelle und die Haiku-Reihe lehnen den Parameter mit einem 400 ab.
-     * Konservativ per Positivliste — unbekannte Modelle senden kein thinking.
-     * Die globale Einstellung [ai] force_thinking übergeht die Liste und erzwingt
-     * es für jedes Modell (für neu eingetragene Modelle, die es können).
-     */
-    private function supportsAdaptiveThinking(string $model): bool
-    {
-        if ($this->forceAdaptiveThinking) {
-            return true;
-        }
-        $m = strtolower($model);
-        // Haiku kann es (noch) nicht — auch nicht 4.5.
-        if (str_contains($m, 'haiku')) {
-            return false;
-        }
-        foreach (['opus-5', 'opus-4-6', 'opus-4-7', 'opus-4-8', 'sonnet-5', 'sonnet-4-6', 'fable-5', 'mythos-5'] as $family) {
-            if (str_contains($m, $family)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

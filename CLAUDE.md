@@ -51,7 +51,12 @@ offensichtlich ist — die ausführliche Funktionsübersicht steht in der README
   „Feld leer = unverändert".
 - **KI-Assistent**: `AssistantService` (Tool-Loop, 3 Schreibmodi
   readonly/confirm/auto), `AnthropicClient` (cURL). Modell-Default
-  `claude-opus-5`. Tools sind dünne Hüllen um `FileService`.
+  `claude-opus-5-5`. Unterstützt werden nur die vier Modelle in `AiModels`
+  (Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5; Rückfall-Liste des Clients in
+  `frontend/src/util/aiModels.js`) — ältere Kennungen bildet
+  `AiModels::resolve()` auf den Nachfolger ab. Diese Modelle lehnen ein
+  erzwungenes Werkzeug (`tool_choice` tool/any) und abgeschaltetes Thinking
+  ab. Tools sind dünne Hüllen um `FileService`.
 
 ## Verifikation
 

@@ -21,25 +21,6 @@ final class AnthropicClient
     private const VERSION = '2023-06-01';
 
     /**
-     * Modelle, die listModels() aus der API-Antwort entfernt. Die API liefert
-     * alles, wofür der Schlüssel freigeschaltet ist — auch Vorgänger-
-     * generationen; ein Kennzeichen „veraltet" gibt es dort nicht, daher diese
-     * Liste. Sie ist nach dem Abschneiden des Datums-Suffixes zu lesen (also
-     * claude-opus-4-5, nicht claude-opus-4-5-20251101) und braucht Pflege,
-     * sobald eine Generation nachrückt.
-     *
-     * claude-fable-5 ist bewusst NICHT mehr ausgefiltert — es steht als
-     * stärkstes Modell zur Wahl. Zu beachten: doppelter Preis gegenüber Opus 5
-     * und der zusätzliche Abbruchgrund „refusal", bei dem der AssistantService
-     * eine leere Antwort zurückgibt.
-     */
-    private const HIDDEN_MODELS = [
-        'claude-opus-4-5',
-        'claude-opus-4-1',
-        'claude-sonnet-4-5',
-    ];
-
-    /**
      * Absolute Obergrenze einer Anfrage als Sicherheitsnetz. Die eigentliche
      * Abbruchbedingung ist $timeout — siehe createMessage().
      */
@@ -272,39 +253,33 @@ final class AnthropicClient
     }
 
     /**
-     * Liefert die anbietbaren Modell-Kennungen, neueste zuerst (Reihenfolge der
-     * API). Grundlage der Modell-Auswahl im Konfigurationsdialog; ohne Abruf
-     * gilt die fest verdrahtete Liste des Clients.
+     * Liefert die anbietbaren Modell-Kennungen: die unterstützten Modelle
+     * ({@see AiModels::SUPPORTED}), für die der Schlüssel freigeschaltet ist,
+     * in deren fester Reihenfolge. Grundlage der Modell-Auswahl im
+     * Konfigurationsdialog; ohne Abruf gilt die fest verdrahtete Liste des
+     * Clients.
      *
-     * Zwei Aufbereitungsschritte, weil die API rohen Katalog liefert:
-     * 1. Das Datums-Suffix fällt weg — die API mischt beide Namensformen
-     *    (claude-opus-4-8 neben claude-haiku-4-5-20251001), gemeint ist aber
-     *    dasselbe Modell. Ohne diesen Schritt fiele Haiku 4.5 aus der Auswahl.
-     * 2. Veraltete Modelle fliegen raus (siehe HIDDEN_MODELS).
-     * Unbekannte neue Modelle kommen dadurch automatisch durch.
+     * Die API liefert den rohen Katalog — alles, wofür der Schlüssel
+     * freigeschaltet ist, auch Vorgängergenerationen, teils mit Datums-Suffix
+     * (claude-haiku-5-5-20261001). AiModels::filter() schneidet das Suffix ab
+     * und lässt nur die unterstützten Modelle durch; neue, noch unbekannte
+     * Modelle erscheinen also erst, wenn sie dort eingetragen sind.
      *
      * @return list<string>
      */
     public function listModels(): array
     {
-        // 100 deckt den Katalog um ein Vielfaches ab (aktuell unter zehn
-        // Modelle), daher wird die Seitenweiterschaltung (has_more/after_id)
-        // bewusst nicht ausgewertet.
+        // 100 deckt den Katalog um ein Vielfaches ab, daher wird die
+        // Seitenweiterschaltung (has_more/after_id) bewusst nicht ausgewertet.
         $data = $this->requestModels(100);
 
-        $models = [];
+        $ids = [];
         foreach ($data['data'] ?? [] as $entry) {
-            $id = is_array($entry) ? trim((string) ($entry['id'] ?? '')) : '';
-            if ($id === '') {
-                continue;
+            if (is_array($entry) && isset($entry['id'])) {
+                $ids[] = (string) $entry['id'];
             }
-            // claude-haiku-4-5-20251001 → claude-haiku-4-5
-            $id = (string) preg_replace('/-\d{8}$/', '', $id);
-            if (in_array($id, self::HIDDEN_MODELS, true) || in_array($id, $models, true)) {
-                continue;
-            }
-            $models[] = $id;
         }
+        $models = AiModels::filter($ids);
         if ($models === []) {
             throw new ApiException('EAI', 502, 'AI-MODELS-EMPTY');
         }

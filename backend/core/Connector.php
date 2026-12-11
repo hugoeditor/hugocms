@@ -89,16 +89,14 @@ final class Connector
      * models: in der INI hinterlegte Auswahlliste der Oberfläche (leer = die
      * fest verdrahtete Liste des Clients gilt).
      *
-     * @var array{apiKey: ?string, model: string, modelCron: string, modelAudit: string, writeMode: string, forceThinking: bool, forceThinkingCron: bool, models: list<string>}
+     * @var array{apiKey: ?string, model: string, modelCron: string, modelAudit: string, writeMode: string, models: list<string>}
      */
     private array $ai = [
         'apiKey' => null,
-        'model' => 'claude-opus-5',
-        'modelCron' => 'claude-opus-5',
-        'modelAudit' => 'claude-opus-5',
+        'model' => AiModels::DEFAULT,
+        'modelCron' => AiModels::DEFAULT,
+        'modelAudit' => AiModels::DEFAULT,
         'writeMode' => 'confirm',
-        'forceThinking' => false,
-        'forceThinkingCron' => false,
         'models' => [],
     ];
 
@@ -2936,10 +2934,11 @@ final class Connector
         // Sitzungsbezogene Auswahl aus dem Panel: übersteuert Modell und
         // Schreibmodus nur für diesen Lauf (die INI bleibt unberührt). Ein
         // ungültiger Schreibmodus fällt auf den konfigurierten zurück; ein
-        // leeres Modell ebenso.
+        // leeres oder nicht unterstütztes Modell ebenso.
         $writeModeReq = strtolower(trim((string) ($request['writeMode'] ?? '')));
         $writeModeOverride = in_array($writeModeReq, self::AI_WRITE_MODES, true) ? $writeModeReq : null;
-        $modelOverride = trim((string) ($request['model'] ?? '')) ?: null;
+        $modelOverride = trim((string) ($request['model'] ?? ''));
+        $modelOverride = AiModels::isSupported($modelOverride) ? $modelOverride : null;
         // „Nicht mehr fragen": Der Benutzer hat die Bestätigungen für den Rest
         // dieses Auftrags vorab erteilt. Gilt nur für diesen Zug — der Client
         // schickt den Schalter mit, solange der Auftrag läuft, und lässt ihn
@@ -2960,7 +2959,7 @@ final class Connector
         // ab). Großzügig bemessen; die harte Grenze setzt ohnehin der Webserver.
         @set_time_limit(600);
 
-        return $this->assistantService($writeModeOverride, $modelOverride, 'ai', null, $draftPublishAt, $autoConfirm)->run(
+        return $this->assistantService($writeModeOverride, $modelOverride, 'ai', $draftPublishAt, $autoConfirm)->run(
             $messages,
             $confirm === null ? null : (string) $confirm,
             $locale,
@@ -2995,14 +2994,11 @@ final class Connector
      * Werkzeug get_file_report wird nur eingehängt, wenn Pro-Lizenz und
      * Hugo-Projekt vorliegen (sonst gibt es keinen Audit-/Content-Bericht).
      */
-    private function assistantService(?string $writeModeOverride = null, ?string $modelOverride = null, string $draftOrigin = 'ai', ?bool $forceThinkingOverride = null, ?string $draftPublishAt = null, bool $autoConfirm = false): AssistantService
+    private function assistantService(?string $writeModeOverride = null, ?string $modelOverride = null, string $draftOrigin = 'ai', ?string $draftPublishAt = null, bool $autoConfirm = false): AssistantService
     {
         // Interaktiver Assistent nutzt `model`; der Cron-Verbesserer reicht sein
         // eigenes Modell (`model_cron`) als Override durch.
         $model = $modelOverride ?? $this->ai['model'];
-        // Thinking-Erzwingung folgt demselben Slot: interaktiv `forceThinking`,
-        // der Cron reicht `forceThinkingCron` als Override durch.
-        $forceThinking = $forceThinkingOverride ?? (bool) $this->ai['forceThinking'];
         // get_file_report und der Bearbeitungs-Vermerk brauchen beide das
         // Content-Qualitäts-Feature (Pro-Lizenz + Hugo-Projekt).
         $contentAware = $this->hugo !== null && $this->license()->isPro();
@@ -3038,7 +3034,6 @@ final class Connector
             $fileReport,
             $onWrite,
             $draftSink,
-            $forceThinking,
             // Vorab erteilte Bestätigung („nicht mehr fragen"): setzt nur die
             // Bestätigungspause aus, nicht den Schreibmodus — der bestimmt
             // weiterhin, ob live geschrieben oder ein Entwurf abgelegt wird.
@@ -3393,16 +3388,13 @@ final class Connector
             // für Administratoren (siehe $secrets oben).
             // Cron-/Audit-Modell leer = „wie Assistenten-Modell" (Fallback).
             'aiConfigured' => trim((string) ($raw['ai']['api_key'] ?? '')) !== '',
-            'aiModel'      => $raw['ai']['model'] ?? '',
-            'aiModelCron'  => $raw['ai']['model_cron'] ?? '',
-            'aiModelAudit' => $raw['ai']['model_audit'] ?? '',
+            // Ältere Kennungen aus dem Bestand erscheinen gleich als ihr
+            // unterstützter Nachfolger — so, wie sie auch wirken.
+            'aiModel'      => AiModels::resolve((string) ($raw['ai']['model'] ?? '')),
+            'aiModelCron'  => trim((string) ($raw['ai']['model_cron'] ?? '')) === '' ? '' : AiModels::resolve((string) $raw['ai']['model_cron']),
+            'aiModelAudit' => trim((string) ($raw['ai']['model_audit'] ?? '')) === '' ? '' : AiModels::resolve((string) $raw['ai']['model_audit']),
             'aiWriteMode'  => $raw['ai']['write_mode'] ?? 'confirm',
             'aiWriteModes' => self::AI_WRITE_MODES,
-            // Adaptives Thinking erzwingen (sonst entscheidet die Positivliste) —
-            // getrennt für Assistent und Cron-Verbesserer, für neu eingetragene,
-            // noch unbekannte Modelle.
-            'aiForceThinking' => filter_var($raw['ai']['force_thinking'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            'aiForceThinkingCron' => filter_var($raw['ai']['force_thinking_cron'] ?? false, FILTER_VALIDATE_BOOLEAN),
             // Hinterlegte Modell-Auswahl (leer = der Client nutzt seine eigene
             // Liste). Der Aktualisieren-Knopf im Dialog füllt sie über /aimodels.
             'aiModels'     => Config::normalizeModels($raw['ai']['models'] ?? ''),
@@ -3495,27 +3487,21 @@ final class Connector
         $aiKeyNew = self::cleanConfigValue($request['aiApiKey'] ?? '', 'aiApiKey', false);
         $existingAi = Config::raw($this->configPath)['ai'] ?? [];
         $apiKey = $aiKeyNew !== '' ? $aiKeyNew : trim((string) ($existingAi['api_key'] ?? ''));
-        $model = $aiModel !== '' ? $aiModel : (trim((string) ($existingAi['model'] ?? '')) ?: 'claude-opus-5');
+        // Nur unterstützte Modelle landen in der INI; ein älteres aus dem
+        // Bestand wird dabei auf das aktuelle seiner Reihe umgeschrieben.
+        $model = AiModels::resolve($aiModel !== '' ? $aiModel : (string) ($existingAi['model'] ?? ''));
 
         // Cron-/Audit-Modell nur schreiben, wenn ausdrücklich gewählt; leer
         // bedeutet „wie Assistenten-Modell" — dann bleibt der Schlüssel weg und
         // Config::aiSection() fällt auf `model` zurück.
         $aiSection = ['api_key' => $apiKey, 'model' => $model];
         if ($aiModelCron !== '') {
-            $aiSection['model_cron'] = $aiModelCron;
+            $aiSection['model_cron'] = AiModels::resolve($aiModelCron);
         }
         if ($aiModelAudit !== '') {
-            $aiSection['model_audit'] = $aiModelAudit;
+            $aiSection['model_audit'] = AiModels::resolve($aiModelAudit);
         }
         $aiSection['write_mode'] = $aiWriteMode;
-        // Adaptives Thinking erzwingen — je Slot, nur schreiben, wenn an (INI
-        // schlank halten; Config::aiSection() liest fehlend als aus).
-        if (filter_var($request['aiForceThinking'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
-            $aiSection['force_thinking'] = 'true';
-        }
-        if (filter_var($request['aiForceThinkingCron'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
-            $aiSection['force_thinking_cron'] = 'true';
-        }
         // Die abgerufene Modell-Liste gehört nicht ins Formular; sie wird hier
         // aus dem Bestand übernommen, sonst löschte jedes Speichern sie.
         $existingModels = Config::normalizeModels($existingAi['models'] ?? '');

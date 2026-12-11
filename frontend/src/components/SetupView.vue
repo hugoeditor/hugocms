@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { errorText } from '../i18n/apiMessage'
-import { AI_MODELS } from '../util/aiModels'
+import { AI_MODELS, DEFAULT_AI_MODEL } from '../util/aiModels'
 import LanguageSwitcher from './LanguageSwitcher.vue'
 
 const { t } = useI18n()
@@ -25,7 +25,7 @@ const hugoBin = ref(defaults.hugoBin ?? '../bin/hugo/hugo')
 
 // KI-Assistent (optional). Ohne API-Schlüssel bleibt er deaktiviert.
 const aiApiKey = ref('')
-const aiModel = ref(defaults.aiModel ?? 'claude-opus-5')
+const aiModel = ref(defaults.aiModel ?? DEFAULT_AI_MODEL)
 // Cron-Verbesserer und Content-Qualität: leerer Wert = „wie Assistenten-Modell“.
 const aiModelCron = ref(defaults.aiModelCron ?? '')
 const aiModelAudit = ref(defaults.aiModelAudit ?? '')

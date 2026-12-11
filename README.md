@@ -38,6 +38,7 @@ hugocms-2026/                     # Quell-Repo (Entwicklung)
 │   │   ├── FileService.php       # Dateioperationen (list, read, write, anlegen, …)
 │   │   ├── AssistantService.php  # KI-Assistent: Tool-Schleife über FileService
 │   │   ├── AnthropicClient.php   # Claude-API über cURL (ohne SDK)
+│   │   ├── AiModels.php          # unterstützte Claude-Modelle (zentrale Liste)
 │   │   ├── License.php           # Pro-Schlüssel prüfen (Ed25519, domaingebunden)
 │   │   ├── SourceGuesser.php     # gebaute Seite → Hugo-Quelldatei (SEO-Check, Hyperlink-Suche)
 │   │   ├── Pro/                  # PRO-BESTANDTEILE — eigene Lizenz (LICENSE-PRO), nicht AGPL
@@ -169,7 +170,7 @@ bin = ../bin/hugo/hugo
 [ai]
 ; KI-Assistent (Claude), optional. Ohne api_key ist der Assistent aus.
 api_key    = "sk-ant-..."     ; Anthropic-Schlüssel (Geheimnis; Datei mit 0640 schützen)
-model      = claude-opus-5    ; Claude-Modell (Standard: claude-opus-5)
+model      = claude-opus-5-5  ; Claude-Modell (Standard: claude-opus-5-5)
 write_mode = confirm          ; readonly | confirm | auto (Standard: confirm)
 ```
 
@@ -381,6 +382,23 @@ Die Commit-Message wird aus dem Quell-Commit abgeleitet (z. B. `Release aus
 a1b2c3d: <Betreff>`); ist der Quell-Arbeitsbaum nicht sauber, wird der Stand
 als `-dev` markiert und vor dem Commit nachgefragt. Standardmäßig committet und
 pusht das Skript — `--no-push` unterdrückt den Push, `--no-commit` beides.
+
+**Laufende Installation im Auslieferungs-Repo.** `hugocms-release/` darf
+zugleich eine laufende Installation sein — etwa um einen Stand unter echten
+Bedingungen zu testen, bevor er hinausgeht. Das Skript gleicht Code ab, statt
+Verzeichnisse zu löschen; die Betriebsdaten bleiben bei jedem Lauf unberührt:
+`backend/hugocms.ini`, `backend/mounts.ini`, `backend/mounts/*.ini`,
+`backend/users/`, `backend/var/`, `backend/log/`, `backend/custom/custom.php`,
+`*.bak` und `bin/hugo/`. Versioniert wird davon nichts (`.gitignore` des
+Auslieferungs-Repos). Zu beachten:
+
+- Der neue Backend-Code ist nach dem Lauf sofort für alle Webseiten dieser
+  Installation aktiv. Zurück geht es im Auslieferungs-Repo mit
+  `git checkout <vorheriger Commit> -- app backend bin index.php`.
+- Die Oberfläche der einzelnen Webseiten erneuert danach `bin/update.sh --no-pull`.
+- Mit `--no-push` bleibt ein Teststand auf dem Rechner, bis er sich bewährt hat.
+- `HUGOCMS_PKG_REPO=/pfad/zur/kopie scripts/packaging.sh --no-commit` baut
+  probehalber in ein anderes Verzeichnis.
 
 ### Webseite einrichten: `bin/install.sh`
 
@@ -663,7 +681,14 @@ ein: Der Client hält den Gesprächsverlauf (Anthropic-Nachrichtenformat) und
 schickt ihn bei jedem Zug mit; das Backend (`AssistantService`) führt die
 Werkzeug-Schleife aus und gibt den fortgeschriebenen Verlauf zurück. Die
 Claude-API wird über **cURL** angesprochen (`AnthropicClient`) — kein SDK, kein
-Composer. Modell-Standard: `claude-opus-5`.
+Composer. Modell-Standard: `claude-opus-5-5`.
+
+**Unterstützte Modelle.** Genau vier: `claude-opus-5-5` (Standard),
+`claude-fable-5-2`, `claude-sonnet-5-5` und `claude-haiku-5-5`. Die Liste steht
+im Backend in `AiModels` (Rückfall-Liste der Oberfläche:
+`frontend/src/util/aiModels.js`). Kennungen älterer Generationen in einer
+bestehenden `hugocms.ini` (z. B. `claude-opus-5`) gelten als das aktuelle Modell
+ihrer Reihe, Unbekanntes als Standard — ein Eingriff in die Datei ist nicht nötig.
 
 Die Anfrage an die API läuft im **Streaming-Modus**, die Antwort an den Client
 bleibt aber eine gewöhnliche JSON-Antwort (kein SSE, kein Zustand): Ohne
@@ -1228,7 +1253,7 @@ Liste, `RuleCatalog::FIXABLE` — der Rest ergibt sich daraus.
 
 Ergänzend zum regelbasierten SEO-Check bewertet die **Content-Qualität** einzelne
 Inhaltsdateien per LLM (Lesbarkeit, Dünn-Content, Meta-/SEO-Felder) — je Datei
-ein einziger Modellaufruf mit erzwungener, strukturierter Ausgabe (Score 0–100,
+ein einziger Modellaufruf mit strukturierter Ausgabe über ein Werkzeug (Score 0–100,
 Befunde, Vorschläge). Ergebnisse liegen je Datei unter
 `backend/var/audit-content/<hash>/` und werden im Reiter „Content-Qualität"
 gelistet (Marker „veraltet", wenn die Quelle sich seit der Prüfung geändert hat).

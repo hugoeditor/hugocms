@@ -6,7 +6,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { errorText } from '../i18n/apiMessage'
-import { AI_MODELS } from '../util/aiModels'
+import { AI_MODELS, DEFAULT_AI_MODEL } from '../util/aiModels'
 import OverlayView from './OverlayView.vue'
 
 const { t } = useI18n()
@@ -46,24 +46,21 @@ const reveal = reactive({ ai: false, speech: false, pagespeed: false, mail: fals
 
 // KI-Assistent. aiConfigured zeigt an, ob bereits ein Schlüssel gesetzt ist.
 const aiApiKey = ref('')
-const aiModel = ref('claude-opus-5')
+const aiModel = ref(DEFAULT_AI_MODEL)
 // Cron-Verbesserer und Content-Qualität: leerer Wert = „wie Assistenten-Modell“.
 const aiModelCron = ref('')
 const aiModelAudit = ref('')
 const aiWriteMode = ref('confirm')
-// Erzwingt adaptives Thinking auch für Modelle außerhalb der Positivliste des
-// Servers (für neu eingetragene, noch unbekannte Modelle, die es können) —
-// getrennt für Assistent (model) und Cron-Verbesserer (model_cron).
-const aiForceThinking = ref(false)
-const aiForceThinkingCron = ref(false)
 const aiConfigured = ref(false)
 // Auswahlliste: aus der hugocms.ini ([ai] models), sonst die mitgelieferte
 // Liste. Der Aktualisieren-Knopf neben der Abschnitts-Überschrift ersetzt sie
 // durch den Live-Stand der API und schreibt ihn in die INI.
 const aiModels = ref(AI_MODELS)
 const modelsLoading = ref(false)
-// Ein bereits konfiguriertes Modell, das nicht in der Liste steht, würde beim
-// Öffnen still aus dem Feld fallen — deshalb vorn anhängen.
+// Das konfigurierte Modell kann in der hinterlegten Liste fehlen (etwa weil
+// der Schlüssel beim Abruf dafür noch nicht freigeschaltet war) und würde beim
+// Öffnen still aus dem Feld fallen — deshalb vorn anhängen. Es ist immer eines
+// der unterstützten Modelle; das Backend liefert nur diese.
 const aiModelItems = computed(() => {
   const list = [...aiModels.value]
   if (aiModel.value && !list.includes(aiModel.value)) list.unshift(aiModel.value)
@@ -210,12 +207,10 @@ watch(model, async (open) => {
     editorDefaultEditable.value = cfg.editorDefaultEditable ?? []
     systemBrowseRoots.value = cfg.systemBrowseRoots ?? ''
     aiApiKey.value = cfg.aiApiKey ?? '' // nur für Administratoren gefüllt
-    aiModel.value = cfg.aiModel || 'claude-opus-5'
+    aiModel.value = cfg.aiModel || DEFAULT_AI_MODEL
     aiModelCron.value = cfg.aiModelCron || ''
     aiModelAudit.value = cfg.aiModelAudit || ''
     aiWriteMode.value = cfg.aiWriteMode || 'confirm'
-    aiForceThinking.value = cfg.aiForceThinking === true
-    aiForceThinkingCron.value = cfg.aiForceThinkingCron === true
     aiConfigured.value = !!cfg.aiConfigured
     // Hinterlegte Liste bevorzugen; ohne Eintrag bleibt die mitgelieferte.
     aiModels.value = cfg.aiModels?.length ? cfg.aiModels : AI_MODELS
@@ -272,8 +267,6 @@ async function submit() {
       aiModelCron: aiModelCron.value, // leer = wie Assistenten-Modell
       aiModelAudit: aiModelAudit.value,
       aiWriteMode: aiWriteMode.value,
-      aiForceThinking: aiForceThinking.value,
-      aiForceThinkingCron: aiForceThinkingCron.value,
       speechKey: speechKey.value, // leer = unverändert
       speechUrl: speechUrl.value,
       pagespeedKey: pagespeedKey.value, // leer = unverändert
@@ -525,23 +518,6 @@ async function submit() {
         variant="outlined"
         density="comfortable"
       />
-      <v-switch
-        v-model="aiForceThinking"
-        :label="$t('aiConfig.forceThinking')"
-        color="primary"
-        density="compact"
-        hide-details
-        class="mt-2"
-      />
-      <v-switch
-        v-model="aiForceThinkingCron"
-        :label="$t('aiConfig.forceThinkingCron')"
-        color="primary"
-        density="compact"
-        hide-details
-        class="mb-1"
-      />
-      <div class="text-caption text-medium-emphasis mb-2">{{ $t('aiConfig.forceThinkingHint') }}</div>
 
       <v-divider class="my-3" />
       <div :ref="registerSection('speech')" class="text-subtitle-2 mb-2">{{ $t('speechConfig.section') }}</div>

@@ -66,7 +66,7 @@ final class Setup
                 'logLevel'    => self::DEFAULT_LOG_LEVEL,
                 'logLevels'   => self::LOG_LEVELS,
                 'hugoBin'     => self::DEFAULT_HUGO_BIN,
-                'aiModel'     => 'claude-opus-5',
+                'aiModel'     => AiModels::DEFAULT,
                 'aiModelCron' => '',
                 'aiModelAudit' => '',
                 'aiWriteMode' => 'confirm',
@@ -126,13 +126,13 @@ final class Setup
             // bedeutet „wie Assistenten-Modell" (Fallback in Config::aiSection).
             $ai = [
                 'api_key' => $aiApiKey,
-                'model' => $aiModel !== '' ? $aiModel : 'claude-opus-5',
+                'model' => AiModels::resolve($aiModel),
             ];
             if ($aiModelCron !== '') {
-                $ai['model_cron'] = $aiModelCron;
+                $ai['model_cron'] = AiModels::resolve($aiModelCron);
             }
             if ($aiModelAudit !== '') {
-                $ai['model_audit'] = $aiModelAudit;
+                $ai['model_audit'] = AiModels::resolve($aiModelAudit);
             }
             $ai['write_mode'] = $aiWriteMode;
             $sections['ai'] = $ai;
