@@ -15,5 +15,5 @@ To configure the mail API, edit the file 'static/mail-api/mailapi.json'
     import { sendEmail, sendWhatsapp, validateContactForm } from "/js/contact.js";
 </script>
 <script type="text/javascript">
-    const whatsappTel = "%2b49" + "1757880999";
+    const whatsappTel = "%2b49" + "1700000000";
 </script>
