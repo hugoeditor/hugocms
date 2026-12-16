@@ -619,6 +619,21 @@ beim Serialisieren maskiert tiptap-markdown jedes `<`/`>` zu `&lt;`/`&gt;` —
 `restoreHugoMarkup()` in `WysiwygEditor.vue` führt Shortcode-Begrenzer **und**
 den Trenner wieder auf ihre kanonische Form zurück.
 
+**HTML, Tabellen und Bilder im Markdown** bleiben im visuellen Modus unverändert
+erhalten. Zwei eigene Knoten (`frontend/src/util/sourceNodes.js`) tragen den
+Quelltext unangetastet durch den Editor: `SourceBlock` für ganze Abschnitte
+(`<div>…</div>`, `<script>`, Kommentare, Tabellen), `SourceInline` für einzelne
+Tags im Fließtext (`<small>`, `<br>`) und Bilder (`![Alt](…)`). Der Editor zeigt
+sie grau hinterlegt als Quelltext; verschieben und löschen geht dort, ändern nur
+in der Quelltextansicht. Ausgeführt wird das HTML im Editor nicht. Im visuellen
+Modus **getipptes** `<b>` bleibt dagegen Text und wird maskiert.
+
+**Shortcodes** bleiben bearbeitbarer Text, werden aber weder beim Einlesen noch
+beim Speichern als Markdown behandelt (`frontend/src/util/shortcodes.js`) — sonst
+bekämen Zeichen wie `[`, `_` oder `\` in ihren Angaben einen Schrägstrich.
+Verweise mit einem Shortcode als Ziel (`[Kontakt]({{< relref "/kontakt" >}})`)
+erscheinen als echte Verweise, der Shortcode steht im Link-Dialog als Adresse.
+
 ### Bildformat beim Hochladen und Umwandeln
 
 Sind Rasterbilder unter den hochzuladenden Dateien, fragt der Dateimanager

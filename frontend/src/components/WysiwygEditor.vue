@@ -11,6 +11,8 @@ import { Markdown } from 'tiptap-markdown'
 import { useAuthStore } from '../stores/auth'
 import LinkDialog from './LinkDialog.vue'
 import { domainFromText } from '../util/linkSnippet'
+import { ShortcodeText, restoreShortcodeTargets } from '../util/shortcodes'
+import { SourceBlock, SourceInline, leafText } from '../util/sourceNodes'
 
 // Speichern, Entwurf und Vorschau stehen zweimal: in der Aktionsleiste des
 // EditorPanel über dem Front Matter UND vorn in dieser Formatleiste, damit sie
@@ -49,8 +51,11 @@ const { t } = useI18n()
 // Denselben Schaden nimmt der Auszugs-Trenner <!--more-->; auch er trägt seine
 // Bedeutung in den Winkelklammern und wird deshalb auf die kanonische Form
 // zurückgeführt.
+// Vollständige Shortcodes gibt bereits ShortcodeText wörtlich aus; die
+// Normalisierung fängt die übrigen Fälle ab, etwa Formatierung mitten in einem
+// Shortcode.
 function restoreHugoMarkup(md) {
-  return md
+  return restoreShortcodeTargets(md)
     .replace(/\{\{(?:&lt;|&gt;|<|>)/g, '{{<')
     .replace(/(?:&lt;|&gt;|<|>)\}\}/g, '>}}')
     .replace(/(?:&lt;|&gt;|<|>)!--\s*more\s*--(?:&lt;|&gt;|<|>)/g, '<!--more-->')
@@ -70,8 +75,20 @@ function selectionText(ed) {
   return ed.state.doc.textBetween(from, to, '\n')
 }
 
+// Der Klartext der Zwischenablage kennt weder Quelltext-Knoten noch
+// Formatierung. Damit sie beim Ausschneiden und Einfügen innerhalb des Editors
+// erhalten bleiben, merkt sich die Formatleiste den zugehörigen Ausschnitt.
+let clipped = null
+
+function clipText(ed) {
+  const { from, to } = ed.state.selection
+  const text = ed.state.doc.textBetween(from, to, '\n', leafText)
+  clipped = { text, slice: ed.state.selection.content() }
+  return text
+}
+
 function clipCut(ed) {
-  const text = selectionText(ed)
+  const text = clipText(ed)
   if (!text) return
   navigator.clipboard
     .writeText(text)
@@ -80,7 +97,7 @@ function clipCut(ed) {
 }
 
 function clipCopy(ed) {
-  const text = selectionText(ed)
+  const text = clipText(ed)
   if (!text) return
   navigator.clipboard.writeText(text).catch(() => emit('clipboard-denied'))
 }
@@ -90,6 +107,11 @@ function clipPaste(ed) {
     .readText()
     .then((text) => {
       if (text === '') return
+      if (clipped && text.replace(/\r\n/g, '\n') === clipped.text) {
+        ed.view.focus()
+        ed.view.dispatch(ed.state.tr.replaceSelection(clipped.slice).scrollIntoView())
+        return
+      }
       // Über die reguläre Einfüge-Pipeline — so greift auch die
       // Markdown-Umwandlung von tiptap-markdown.
       ed.view.focus()
@@ -161,13 +183,20 @@ const editor = useEditor({
   content: props.modelValue,
   editorProps: { handleKeyDown },
   extensions: [
-    StarterKit,
+    // Der Text-Knoten kommt aus util/shortcodes.js: Er lässt Shortcodes beim
+    // Speichern unverändert.
+    StarterKit.configure({ text: false }),
+    ShortcodeText,
     // Zurückhaltend konfiguriert: keine Automatik, die aus getipptem oder
     // eingefügtem Text ungefragt einen Link macht — Links entstehen nur über
     // den Dialog. openOnClick würde im Editor zur Zielseite navigieren.
     MarkdownLink.configure({ openOnClick: false, autolink: false, linkOnPaste: false }),
-    // html:false — vorhandenes Inline-HTML wird nicht gerendert, sondern
-    // als Text erhalten; Hugo-Markdown bleibt so unangetastet wie möglich.
+    // HTML, Tabellen und Bilder: sichtbar als Quelltext, nicht bearbeitbar,
+    // beim Speichern unverändert (siehe util/sourceNodes.js).
+    SourceBlock.configure({ hint: t('wysiwyg.sourceHint') }),
+    SourceInline.configure({ hint: t('wysiwyg.sourceHint') }),
+    // html:false — HTML wird nie als echtes Element gerendert; getippte
+    // spitze Klammern bleiben Text.
     Markdown.configure({ html: false, breaks: false }),
   ],
   onUpdate: ({ editor: ed }) => emit('update:modelValue', currentMarkdown(ed)),
@@ -443,6 +472,30 @@ const tools = computed(() => {
   border-radius: 3px;
   padding: 1px 4px;
   font-size: 0.85em;
+}
+.wysiwyg-content :deep(.ProseMirror .source-block),
+.wysiwyg-content :deep(.ProseMirror .source-inline) {
+  background: #f4f4f3;
+  border: 1px dashed var(--mint-border);
+  border-radius: 3px;
+  color: var(--mint-text-muted);
+  font-family: monospace;
+  font-size: 0.8rem;
+  cursor: default;
+  /* TipTap setzt für nicht bearbeitbare Knoten white-space: normal. */
+  white-space: pre-wrap;
+}
+.wysiwyg-content :deep(.ProseMirror .source-block) {
+  margin: 0.6em 0;
+  padding: 8px 12px;
+  max-height: 12em;
+  overflow: auto;
+}
+.wysiwyg-content :deep(.ProseMirror .source-inline) {
+  padding: 1px 3px;
+}
+.wysiwyg-content :deep(.ProseMirror .ProseMirror-selectednode) {
+  outline: 2px solid var(--mint-green);
 }
 .wysiwyg-content :deep(.ProseMirror pre code) {
   background: none;

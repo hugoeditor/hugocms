@@ -2038,6 +2038,7 @@ export default {
     codeBlock: 'Code-Block',
     inlineCode: 'Code (Zeile)',
     hr: 'Trennlinie',
+    sourceHint: 'Bleibt beim Speichern unverändert. Änderungen sind in der Quelltextansicht möglich.',
   },
 
   // Link-Dialog (visueller Editor und Quelltext-Editor)

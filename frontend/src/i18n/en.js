@@ -2035,6 +2035,7 @@ export default {
     codeBlock: 'Code block',
     inlineCode: 'Inline code',
     hr: 'Horizontal rule',
+    sourceHint: 'Kept unchanged when saving. Switch to the source view to edit it.',
   },
 
   // Link dialog (visual editor and source editor)
