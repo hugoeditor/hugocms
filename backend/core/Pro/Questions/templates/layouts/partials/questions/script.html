@@ -56,6 +56,111 @@
 
 	function field(name) { return form.elements[name]; }
 
+	/* ---- Editor mit Formatleiste -------------------------------------
+	   Der Besucher schreibt in einem bearbeitbaren Feld; an den Server geht
+	   Markdown im (ausgeblendeten) Textfeld. HugoCMS setzt daraus bei der
+	   Freigabe selbst sicheres HTML – was hier im Browser steht, wird nie
+	   übernommen. */
+	var editor = form.querySelector('[data-hq-editor]');
+	var area = editor && editor.querySelector('.hq-area');
+	var textarea = field('text');
+
+	function inside(tag) {
+		var sel = window.getSelection();
+		var node = sel && sel.rangeCount ? sel.anchorNode : null;
+		while (node && node !== area) {
+			if (node.nodeName === tag) return node;
+			node = node.parentNode;
+		}
+		return null;
+	}
+
+	function command(name) {
+		area.focus();
+		if (name === 'bold' || name === 'italic') document.execCommand(name);
+		else if (name === 'ul') document.execCommand('insertUnorderedList');
+		else if (name === 'ol') document.execCommand('insertOrderedList');
+		else if (name === 'quote') document.execCommand('formatBlock', false, inside('BLOCKQUOTE') ? 'p' : 'blockquote');
+		else if (name === 'code') document.execCommand('formatBlock', false, inside('PRE') ? 'p' : 'pre');
+		else if (name === 'link') {
+			if (inside('A')) { document.execCommand('unlink'); return; }
+			var address = (window.prompt(editor.getAttribute('data-link-prompt'), 'https://') || '').trim();
+			if (!/^https?:\/\/\S+$/i.test(address)) return;
+			if (window.getSelection().isCollapsed) document.execCommand('insertText', false, address);
+			else document.execCommand('createLink', false, address);
+		}
+	}
+
+	/* Wandelt den Inhalt des Feldes in Markdown. Bekannt sind nur die
+	   Elemente der Formatleiste; alles andere zählt als reiner Text. */
+	function markdown(node) {
+		var out = '';
+		Array.prototype.forEach.call(node.childNodes, function (child) {
+			if (child.nodeType === 3) { out += child.nodeValue.replace(/\u00a0/g, ' '); return; }
+			if (child.nodeType !== 1) return;
+			var tag = child.nodeName;
+			var inner = tag === 'PRE' ? child.textContent : markdown(child);
+			var core = inner.trim();
+			if (tag === 'BR') out += '\n';
+			else if (tag === 'B' || tag === 'STRONG') out += core ? '**' + core + '**' : inner;
+			else if (tag === 'I' || tag === 'EM') out += core ? '*' + core + '*' : inner;
+			else if (tag === 'CODE') out += core ? '`' + core + '`' : inner;
+			else if (tag === 'A') {
+				var href = child.getAttribute('href') || '';
+				out += /^https?:\/\//i.test(href) && core && core !== href ? '[' + core + '](' + href + ')' : (core || href);
+			}
+			else if (tag === 'UL' || tag === 'OL') {
+				var number = 0;
+				out += '\n\n';
+				Array.prototype.forEach.call(child.children, function (item) {
+					number++;
+					out += (tag === 'UL' ? '- ' : number + '. ') + markdown(item).trim().replace(/\n+/g, ' ') + '\n';
+				});
+				out += '\n';
+			}
+			else if (tag === 'BLOCKQUOTE') out += '\n\n' + core.replace(/^/gm, '> ') + '\n\n';
+			else if (tag === 'PRE') out += '\n\n```\n' + inner.replace(/\n+$/, '') + '\n```\n\n';
+			else if (tag === 'P' || tag === 'DIV' || tag === 'LI') out += '\n\n' + inner + '\n\n';
+			else out += inner;
+		});
+		return out;
+	}
+
+	function sync() {
+		if (area) textarea.value = markdown(area).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+	}
+
+	if (area && typeof document.execCommand === 'function') {
+		try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch (e) { /* ohne Belang */ }
+		editor.querySelector('.hq-toolbar').addEventListener('mousedown', function (event) { event.preventDefault(); });
+		editor.querySelector('.hq-toolbar').addEventListener('click', function (event) {
+			var target = event.target.closest('[data-hq-cmd]');
+			if (target) command(target.getAttribute('data-hq-cmd'));
+		});
+		/* Eingefügtes immer als reinen Text – keine fremde Formatierung. */
+		area.addEventListener('paste', function (event) {
+			event.preventDefault();
+			var text = (event.clipboardData || window.clipboardData).getData('text');
+			document.execCommand('insertText', false, text);
+		});
+	} else {
+		/* Sehr alter Browser: zurück zum einfachen Textfeld. */
+		if (editor) editor.hidden = true;
+		textarea.hidden = false;
+		area = null;
+	}
+
+	/* Vorauswahl der Kategorie über die Adresse (…/?topic=Technik#hq-ask) –
+	   so kann jede Seite der Webseite passend in die Rubrik verweisen. */
+	var topic = field('topic');
+	if (topic) {
+		var wanted = new URLSearchParams(window.location.search).get('topic');
+		Array.prototype.forEach.call(topic.options, function (option) {
+			if (wanted && option.value === wanted) topic.value = wanted;
+		});
+	}
+	var textField = area || textarea;
+
 	function fail(key, number, element) {
 		if (element) element.focus();
 		show(errorText({ error: { key: key, params: [number] } }), false);
@@ -67,7 +172,9 @@
 	function valid() {
 		var title = field('title');
 		if (title && title.value.trim().length < 10) return fail('QUESTION-TITLE-SHORT', 10, title);
-		if (field('text').value.trim().length < 20) return fail('QUESTION-TEXT-SHORT', 20, field('text'));
+		sync();
+		if (textarea.value.trim().length < 20) return fail('QUESTION-TEXT-SHORT', 20, textField);
+		if (textarea.value.length > 3000) return fail('QUESTION-TEXT-LONG', 3000, textField);
 		if (field('email').value.trim() !== '' && !field('email').checkValidity()) return fail('QUESTION-EMAIL-INVALID', '', field('email'));
 		if (!field('consent').checked) return fail('QUESTION-CONSENT-MISSING', '', field('consent'));
 		return true;

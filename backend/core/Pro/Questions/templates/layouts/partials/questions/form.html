@@ -34,9 +34,38 @@
 		<input type="text" id="hq-title" name="title" required minlength="10" maxlength="120" placeholder="{{ $t.fieldTitleHint }}">
 	</div>
 	{{- end }}
+	{{- with .topics }}
 	<div class="hq-field">
-		<label for="hq-text">{{ if $new }}{{ $t.fieldText }}{{ else }}{{ $t.fieldReply }}{{ end }}*</label>
-		<textarea id="hq-text" name="text" rows="6" required minlength="20" maxlength="3000" placeholder="{{ if $new }}{{ $t.fieldTextHint }}{{ else }}{{ $t.fieldReplyHint }}{{ end }}"></textarea>
+		<label for="hq-topic">{{ $t.fieldTopic }}</label>
+		<select id="hq-topic" name="topic">
+			<option value="">{{ $t.topicChoose }}</option>
+			{{- range . }}
+			<option value="{{ . }}">{{ . }}</option>
+			{{- end }}
+		</select>
+	</div>
+	{{- end }}
+	<div class="hq-field">
+		<label for="hq-text" id="hq-text-label">{{ if $new }}{{ $t.fieldText }}{{ else }}{{ $t.fieldReply }}{{ end }}*</label>
+		{{- /* Editor mit Formatleiste. Er steht schon im HTML und das Textfeld ist
+		       ausgeblendet – so verschiebt sich beim Laden nichts (kein
+		       Layout-Sprung). Ohne JavaScript dreht der noscript-Block das um. */ -}}
+		<noscript><style>.hq-form .hq-editor{display:none}.hq-form #hq-text{display:block}</style></noscript>
+		<div class="hq-editor" data-hq-editor data-link-prompt="{{ $t.editorLinkPrompt }}">
+			<div class="hq-toolbar" role="toolbar" aria-label="{{ $t.editorToolbar }}">
+				<button type="button" data-hq-cmd="bold" title="{{ $t.editorBold }}" aria-label="{{ $t.editorBold }}"><b>{{ $t.editorBoldKey }}</b></button>
+				<button type="button" data-hq-cmd="italic" title="{{ $t.editorItalic }}" aria-label="{{ $t.editorItalic }}"><i>{{ $t.editorItalicKey }}</i></button>
+				<span class="hq-toolbar-gap"></span>
+				<button type="button" data-hq-cmd="ul" title="{{ $t.editorList }}">• {{ $t.editorList }}</button>
+				<button type="button" data-hq-cmd="ol" title="{{ $t.editorNumbered }}">1. {{ $t.editorNumbered }}</button>
+				<button type="button" data-hq-cmd="quote" title="{{ $t.editorQuote }}">„ {{ $t.editorQuote }}</button>
+				<button type="button" data-hq-cmd="code" title="{{ $t.editorCode }}">&lt;/&gt; {{ $t.editorCode }}</button>
+				<span class="hq-toolbar-gap"></span>
+				<button type="button" data-hq-cmd="link" title="{{ $t.editorLink }}">{{ $t.editorLink }}</button>
+			</div>
+			<div class="hq-area" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="hq-text-label" data-placeholder="{{ if $new }}{{ $t.fieldTextHint }}{{ else }}{{ $t.fieldReplyHint }}{{ end }}"></div>
+		</div>
+		<textarea id="hq-text" name="text" rows="6" hidden required minlength="20" maxlength="3000" placeholder="{{ if $new }}{{ $t.fieldTextHint }}{{ else }}{{ $t.fieldReplyHint }}{{ end }}"></textarea>
 	</div>
 	<div class="hq-row">
 		<div class="hq-field">

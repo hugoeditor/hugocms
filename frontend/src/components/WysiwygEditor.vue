@@ -29,6 +29,10 @@ const props = defineProps({
   // entscheidet das EditorPanel, hier zählt nur der Zustand des Knopfs.
   canPreview: { type: Boolean, default: false },
   previewing: { type: Boolean, default: false },
+  // Eingebettet in ein Formular (z. B. Antwort der Rubrik „Fragen &
+  // Antworten“) statt als Datei-Editor: ohne Speichern, Entwurf, Vorschau und
+  // Auszugs-Trenner, mit eigenem Rahmen und einer Höhe, die mit dem Text wächst.
+  embedded: { type: Boolean, default: false },
 })
 
 // Hugos Auszugs-Trenner: Alles davor bildet die Zusammenfassung (.Summary),
@@ -282,8 +286,9 @@ onBeforeUnmount(() => editor.value?.destroy())
 const tools = computed(() => {
   const ed = editor.value
   if (!ed) return []
-  return [
+  const all = [
     {
+      file: true,
       icon: 'mdi-content-save',
       label: t('editor.save'),
       active: false,
@@ -292,6 +297,7 @@ const tools = computed(() => {
     },
     // Als Entwurf zur Freigabe ablegen (nur bei Hugo-Projekt).
     ...(authStore.review ? [{
+      file: true,
       icon: 'mdi-content-save-edit-outline',
       label: t('editor.saveDraft'),
       active: false,
@@ -301,13 +307,14 @@ const tools = computed(() => {
     // Seitenvorschau — zeigt auch den ungespeicherten Stand, daher ohne
     // Abhängigkeit vom Speichern-Zustand.
     ...(props.canPreview ? [{
+      file: true,
       icon: 'mdi-eye-outline',
       label: t('editor.preview'),
       active: false,
       disabled: props.previewing,
       run: () => emit('preview'),
     }] : []),
-    { divider: true },
+    { divider: true, file: true },
     { icon: 'mdi-undo', label: t('editor.undo'), active: false, disabled: !ed.can().undo(), run: () => ed.chain().focus().undo().run() },
     { icon: 'mdi-redo', label: t('editor.redo'), active: false, disabled: !ed.can().redo(), run: () => ed.chain().focus().redo().run() },
     { divider: true },
@@ -324,7 +331,7 @@ const tools = computed(() => {
     { icon: 'mdi-format-header-3', label: t('wysiwyg.h3'), active: ed.isActive('heading', { level: 3 }), run: () => ed.chain().focus().toggleHeading({ level: 3 }).run() },
     { divider: true },
     { icon: 'mdi-link-variant', label: ed.isActive('link') ? t('link.editTitle') : t('link.insertTitle'), active: ed.isActive('link'), run: () => openLinkDialog(ed) },
-    { icon: 'mdi-format-page-break', label: t('editor.insertMore'), active: false, run: () => insertMoreDivider(ed) },
+    { file: true, icon: 'mdi-format-page-break', label: t('editor.insertMore'), active: false, run: () => insertMoreDivider(ed) },
     { icon: 'mdi-open-in-new', label: t('link.insertExternalTitle'), active: false, run: () => openExternalLinkDialog(ed) },
     { icon: 'mdi-link-variant-off', label: t('link.remove'), active: false, disabled: !ed.isActive('link'), run: removeLink },
     { divider: true },
@@ -336,11 +343,13 @@ const tools = computed(() => {
     { icon: 'mdi-code-braces', label: t('wysiwyg.codeBlock'), active: ed.isActive('codeBlock'), run: () => ed.chain().focus().toggleCodeBlock().run() },
     { icon: 'mdi-minus', label: t('wysiwyg.hr'), active: false, run: () => ed.chain().focus().setHorizontalRule().run() },
   ]
+  // Eingebettet entfallen die Werkzeuge, die zu einer Datei gehören.
+  return props.embedded ? all.filter((tool) => !tool.file) : all
 })
 </script>
 
 <template>
-  <div class="wysiwyg">
+  <div class="wysiwyg" :class="{ 'wysiwyg--embedded': embedded }">
     <div class="wysiwyg-toolbar nemo-noselect">
       <template v-for="(tool, i) in tools" :key="i">
         <span v-if="tool.divider" class="wysiwyg-divider" />
@@ -376,6 +385,25 @@ const tools = computed(() => {
 </template>
 
 <style scoped>
+/* Eingebettet: eigener Rahmen, Höhe folgt dem Text, Leiste darf umbrechen. */
+.wysiwyg--embedded {
+  height: auto;
+  border: 1px solid rgba(0, 0, 0, 0.38);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.wysiwyg--embedded:focus-within {
+  border-color: rgb(var(--v-theme-primary));
+  box-shadow: 0 0 0 1px rgb(var(--v-theme-primary));
+}
+.wysiwyg--embedded .wysiwyg-toolbar {
+  flex-wrap: wrap;
+}
+.wysiwyg--embedded .wysiwyg-content :deep(.ProseMirror) {
+  min-height: 12rem;
+  padding: 14px 16px 20px;
+}
+
 .wysiwyg {
   display: flex;
   flex-direction: column;

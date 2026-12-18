@@ -56,6 +56,7 @@ hugocms-2026/                     # Quell-Repo (Entwicklung)
 │   │   │   ├── Questions/            # Rubrik „Fragen & Antworten“
 │   │   │   │   ├── QuestionStore.php     # Eingang ungeprüfter Beiträge (var/questions/)
 │   │   │   │   ├── QuestionForm.php      # Prüfung, Zeitmarke, Seitenkopf der Beiträge
+│   │   │   │   ├── QuestionMarkup.php    # Formatierung der Besucher sicher in HTML umsetzen
 │   │   │   │   └── templates/            # Hugo-Vorlagen, die „Rubrik einrichten“ kopiert
 │   │   │   └── Auth/                 # Mehrbenutzer-Verfahren
 │   │   │       ├── MultiUserDriver.php   # meldet "multiuser" an der AuthFactory an
@@ -1367,9 +1368,23 @@ Benutzer Titel, Text und Namen, schreibt die Antwort (Markdown) und gibt frei.
 Erst die Freigabe legt über `FileService` die Datei an:
 
 - Frage: `<abschnitt>/<kurzname>/index.md` mit `title`, `date`, `asker`,
-  `question`; der Rumpf ist die Antwort.
+  `question`, `question_html`; der Rumpf ist die Antwort.
 - Beitrag zu einer Frage: `<abschnitt>/<kurzname>/reply-<zeit>-<hex>.md` mit
-  `author`, `reply`; der Rumpf ist die (optionale) Antwort darauf.
+  `author`, `reply`, `reply_html`; der Rumpf ist die (optionale) Antwort darauf.
+
+**Kategorien.** Die Abschnittsseite führt sie im Seitenkopf
+(`topics: ["Technik", "Preise"]`) — eine Quelle für alles: Das Formular bietet
+sie zur Auswahl an, die Übersicht gliedert danach, und HugoCMS nimmt nur
+Kategorien aus dieser Liste an (`topic` im Seitenkopf der Frage; im CMS vor der
+Freigabe änderbar). Jede Seite der Webseite kann mit vorgewählter Kategorie in
+die Rubrik verweisen: `…/fragen/?topic=Technik#hq-ask`. Ohne `topics` gibt es
+keine Kategorien.
+
+**Editoren.** Besucher schreiben in einem kleinen Editor mit Formatleiste
+(fett, kursiv, Listen, Zitat, Code, Verweis) — ohne Fremdbibliothek, direkt im
+Skript des Formulars; ohne JavaScript bleibt ein einfaches Textfeld. An den
+Server geht Markdown. Die Antwort entsteht im CMS im visuellen Editor von
+HugoCMS (`WysiwygEditor` mit `embedded`).
 
 Nach der Freigabe stößt die Oberfläche sofort die Veröffentlichung an (Hugo-Lauf),
 sofern die Webseite bauen kann; sonst erscheint die Seite mit der nächsten
@@ -1380,9 +1395,12 @@ Verwerfen gelöscht. Ist `[mail]` konfiguriert, meldet HugoCMS jeden neuen
 Beitrag per E-Mail.
 
 **Sicherheit.** `questiontoken` und `questionsubmit` sind die einzigen Befehle
-für Besucher: ohne Sitzung, ohne Cookie. Der Text der Besucher wird nie als
-Markdown oder HTML ausgegeben (die Vorlagen maskieren ihn), im Seitenkopf steht
-er als JSON-Zeichenkette. Gegen Spam wirken ein Köderfeld, eine signierte
+für Besucher: ohne Sitzung, ohne Cookie. Der Text der Besucher geht nie durch Hugos
+Markdown-Renderer (der je nach `markup.goldmark.renderer.unsafe` rohes HTML
+durchließe): `QuestionMarkup` setzt ihn bei der Freigabe selbst in HTML um —
+aus einer festen Menge an Elementen, jedes Zeichen maskiert, Verweise nur auf
+http(s)-Adressen und mit `rel="nofollow ugc noopener"` (`question_html`,
+`reply_html`). Im Seitenkopf stehen alle Werte als JSON-Zeichenkette. Gegen Spam wirken ein Köderfeld, eine signierte
 Zeitmarke (Mindestalter 4 s, Höchstalter 3 h), die Herkunftsprüfung
 (`Origin`/`Sec-Fetch-Site`), eine Mengenbegrenzung je Absender (3 in zehn
 Minuten, 8 am Tag; gespeichert wird nur ein Hash der Adresse) und insgesamt
@@ -1636,9 +1654,9 @@ wird nicht nur die eingegebene Adresse, sondern auch, was ihr ähnlich sieht.
 | `auditcontentqueue`| POST | `ids` (Datei-IDs), `instruction`?  | **Pro:** Dateien ohne Prüfung zur Verbesserung vormerken (mit KI-Anweisung) |
 | `auditcontentdelete`| POST | `key`                            | **Pro:** ein Prüfergebnis löschen                      |
 | `questiontoken` | GET | –                                 | **Pro, ohne Anmeldung:** signierte Zeitmarke für das Formular der Rubrik „Fragen & Antworten“ |
-| `questionsubmit`| POST | `title`?, `text`, `name`?, `email`?, `page`?, `consent`, `t`, `s`, `lang`? | **Pro, ohne Anmeldung:** Frage (ohne `page`) oder Beitrag zur Frage `page` in den Eingang legen |
+| `questionsubmit`| POST | `title`?, `text`, `topic`?, `name`?, `email`?, `page`?, `consent`, `t`, `s`, `lang`? | **Pro, ohne Anmeldung:** Frage (ohne `page`) oder Beitrag zur Frage `page` in den Eingang legen |
 | `questionlist`  | GET | –                                 | **Pro:** Zustand der Rubrik und wartende Beiträge |
-| `questionapprove`| POST | `id`, `title`?, `text`, `name`?, `answer`? | **Pro:** Beitrag freigeben — legt die Datei an (Frage braucht `answer`) |
+| `questionapprove`| POST | `id`, `title`?, `text`, `topic`?, `name`?, `answer`? | **Pro:** Beitrag freigeben — legt die Datei an (Frage braucht `answer`) |
 | `questiondiscard`| POST | `id`                             | **Pro:** Beitrag verwerfen |
 | `questionsetup` | POST | `section`, `lang` (`de`\|`en`)   | **Pro, Administrator:** Vorlagen kopieren, Abschnittsseite anlegen, Annahme einschalten |
 | `questionsettings`| POST | `enabled`                       | **Pro, Administrator:** Annahme ein- oder ausschalten |

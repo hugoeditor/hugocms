@@ -17,15 +17,38 @@
 	{{ with .Content }}<div class="hq-intro">{{ . }}</div>{{ end }}
 	<p><a class="hq-link-button" href="#hq-ask">{{ $t.ask }}</a></p>
 
+	{{- /* Kategorien (topics im Seitenkopf dieser Abschnittsseite): Die Übersicht
+	       gliedert danach; Fragen ohne oder mit unbekannter Kategorie stehen am
+	       Ende. Ohne Kategorien bleibt es bei einer einzigen Liste. */ -}}
+	{{- $topics := .Params.topics | default slice -}}
+	{{- $groups := slice -}}
+	{{- range $topics }}
+		{{- $in := where $questions "Params.topic" . -}}
+		{{- if $in }}{{ $groups = $groups | append (dict "name" . "pages" $in) }}{{ end -}}
+	{{- end }}
+	{{- $rest := slice -}}
+	{{- range $questions }}{{ if not (in $topics (.Params.topic | default "")) }}{{ $rest = $rest | append . }}{{ end }}{{ end -}}
+	{{- if $rest }}{{ $groups = $groups | append (dict "name" (cond (gt (len $groups) 0) $t.topicOther "") "pages" $rest) }}{{ end -}}
+
 	{{- if $questions }}
+	{{- if gt (len $groups) 1 }}
+	<nav class="hq-topics" aria-label="{{ $t.topics }}">
+		{{- range $groups }}<a href="#{{ .name | anchorize }}">{{ .name }} <span>{{ len .pages }}</span></a>{{ end -}}
+	</nav>
+	{{- end }}
+	{{- range $groups }}
+	{{ with .name }}<h2 class="hq-topic" id="{{ . | anchorize }}">{{ . }}</h2>{{ end }}
+	{{- $tag := cond (ne .name "") "h3" "h2" }}
 	<ul class="hq-list">
-		{{- range $questions }}
+		{{- range .pages }}
 		{{- $replies := 0 -}}
 		{{- range .Resources.ByType "page" }}{{ if not .Draft }}{{ $replies = add $replies 1 }}{{ end }}{{ end -}}
-		{{- $short := .Description | default (.Params.question | default "" | replaceRE "\\s+" " " | truncate 220) }}
+		{{- $plain := .Params.question | default "" }}
+		{{- with .Params.question_html }}{{ $plain = . | plainify | htmlUnescape }}{{ end }}
+		{{- $short := .Description | default ($plain | replaceRE "\\s+" " " | truncate 220) }}
 		<li>
 			<a class="hq-card" href="{{ .RelPermalink }}">
-				<h2>{{ .Title }}</h2>
+				{{ printf "<%s>" $tag | safeHTML }}{{ .Title }}{{ printf "</%s>" $tag | safeHTML }}
 				{{ with $short }}<p>{{ . }}</p>{{ end }}
 				<span class="hq-card-foot">
 					{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end -}}
@@ -36,6 +59,7 @@
 		</li>
 		{{- end }}
 	</ul>
+	{{- end }}
 	{{- else }}
 	<p class="hq-note">{{ $t.empty }}</p>
 	{{- end }}
@@ -43,7 +67,7 @@
 	<section class="hq-box" id="hq-ask">
 		<h2>{{ $t.formTitle }}</h2>
 		<p>{{ $t.formIntro }}</p>
-		{{ partial "questions/form.html" (dict "page" "" "texts" $t) }}
+		{{ partial "questions/form.html" (dict "page" "" "texts" $t "topics" $topics) }}
 	</section>
 </div>
 {{ end }}

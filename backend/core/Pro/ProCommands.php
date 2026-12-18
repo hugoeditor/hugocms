@@ -24,6 +24,7 @@ use HugoCMS\FileManager\Pro\Audit\ContentQualityService;
 use HugoCMS\FileManager\Pro\Audit\RuleCatalog;
 use HugoCMS\FileManager\Pro\Audit\Sitemap;
 use HugoCMS\FileManager\Pro\Questions\QuestionForm;
+use HugoCMS\FileManager\Pro\Questions\QuestionMarkup;
 use HugoCMS\FileManager\Pro\Questions\QuestionStore;
 use HugoCMS\FileManager\Review\ReviewStore;
 use HugoCMS\FileManager\Setup;
@@ -5530,6 +5531,33 @@ trait ProCommands
         }
     }
 
+    /**
+     * Kategorien der Rubrik — aus dem Seitenkopf der Abschnittsseite
+     * (`topics` in _index.md). Dort pflegt sie der Benutzer wie jeden anderen
+     * Inhalt; dieselbe Liste lesen die Hugo-Vorlagen für das Formular.
+     *
+     * @return list<string>
+     */
+    private function questionTopics(): array
+    {
+        $dir = $this->questionSectionDir();
+        $file = $dir === null ? null : $dir . '/_index.md';
+        if ($file === null || !is_file($file)) {
+            return [];
+        }
+        $raw = @file_get_contents($file, false, null, 0, 16384);
+
+        return $raw === false ? [] : QuestionForm::topics($raw);
+    }
+
+    /** Die übergebene Kategorie, wenn die Rubrik sie kennt — sonst keine. */
+    private function questionTopic(mixed $value): string
+    {
+        $topic = is_string($value) ? trim($value) : '';
+
+        return $topic !== '' && in_array($topic, $this->questionTopics(), true) ? $topic : '';
+    }
+
     /** Realpfad des Abschnitts unter dem Content-Ordner, oder null, wenn er fehlt. */
     private function questionSectionDir(): ?string
     {
@@ -5626,6 +5654,7 @@ trait ProCommands
             'kind' => $isReply ? 'reply' : 'question',
             'page' => $page,
             'pageTitle' => $pageTitle,
+            'topic' => $isReply ? '' : $this->questionTopic($request['topic'] ?? ''),
             'title' => $input['title'],
             'text' => $input['text'],
             'name' => $input['name'],
@@ -5739,6 +5768,7 @@ trait ProCommands
             'installed' => $this->questionSectionDir() !== null,
             'canSetup' => $this->mountsPath !== null && $this->auth->can('config.manage'),
             'mailConfigured' => !empty($this->mail['configured']),
+            'topics' => $this->questionTopics(),
             'entries' => $this->questionStore()->list(),
         ];
     }
@@ -5804,6 +5834,7 @@ trait ProCommands
                 'draft' => false,
                 'author' => $name,
                 'reply' => $text,
+                'reply_html' => QuestionMarkup::toHtml($text),
             ], $answer);
         } else {
             $base = QuestionForm::slug($title);
@@ -5813,13 +5844,16 @@ trait ProCommands
             }
             $this->files->makeDir($mount, $section['rel'], $sectionDir, $page);
             $rel = ($section['rel'] === '' ? '' : $section['rel'] . '/') . $page . '/index.md';
-            $content = QuestionForm::document([
+            $topic = $this->questionTopic($request['topic'] ?? '');
+            $content = QuestionForm::document(array_filter([
                 'title' => $title,
                 'date' => $date,
                 'draft' => false,
+                'topic' => $topic,
                 'asker' => $name,
                 'question' => $text,
-            ], $answer);
+                'question_html' => QuestionMarkup::toHtml($text),
+            ], static fn ($value, $key): bool => $key !== 'topic' || $value !== '', ARRAY_FILTER_USE_BOTH), $answer);
         }
         $meta = $this->files->writeText($mount, $rel, $mount->root() . '/' . $rel, $content);
         $store->delete((string) $entry['id']);

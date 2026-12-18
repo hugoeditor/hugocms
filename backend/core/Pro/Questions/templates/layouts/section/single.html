@@ -6,8 +6,12 @@
          <Abschnitt>/<kurzname>/reply-*.md   Seitenkopf: author, reply
                                              Text darunter: die Antwort darauf
 
-       Alles, was ein Besucher geschrieben hat (question, reply, Namen), wird
-       nur als reiner Text ausgegeben. Markdown gilt allein für die Antworten.
+       Der Text eines Besuchers (question, reply) geht nie durch Hugos
+       Markdown-Renderer. HugoCMS setzt seine Formatierung bei der Freigabe
+       selbst in sicheres HTML um (question_html, reply_html: nur Absätze,
+       fett, kursiv, Listen, Zitate, Code und Verweise); fehlt dieses Feld,
+       erscheint der Text unformatiert. Namen sind immer reiner Text.
+       Markdown gilt allein für die Antworten.
        Beiträge mit draft: true erscheinen nicht.
 
        Im Seitenkopf der Frage möglich:
@@ -22,6 +26,7 @@
 {{- $answer := trim .Content " \n\r\t" -}}
 {{ partial "questions/style.html" . }}
 <div class="hq">
+	{{ with .Params.topic }}<p class="hq-topic-line"><a href="{{ $.Parent.RelPermalink }}#{{ . | anchorize }}">{{ . }}</a></p>{{ end }}
 	<h1>{{ .Title }}</h1>
 
 	<article class="hq-post hq-post-visitor">
@@ -30,7 +35,11 @@
 			<span>{{ with .Params.asker }}{{ . }}{{ else }}{{ $t.visitor }}{{ end }}</span>
 			{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end }}
 		</header>
+		{{- with .Params.question_html }}
+		<div class="hq-text">{{ . | safeHTML }}</div>
+		{{- else }}
 		<p class="hq-text">{{ (.Params.question | default .Title) | htmlEscape | replaceRE "\r?\n" "<br>" | safeHTML }}</p>
+		{{- end }}
 	</article>
 
 	{{- if $answer }}
@@ -52,7 +61,11 @@
 			<span>{{ with .Params.author }}{{ . }}{{ else }}{{ $t.visitor }}{{ end }}</span>
 			{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end }}
 		</header>
+		{{- with .Params.reply_html }}
+		<div class="hq-text">{{ . | safeHTML }}</div>
+		{{- else }}
 		<p class="hq-text">{{ .Params.reply | default "" | htmlEscape | replaceRE "\r?\n" "<br>" | safeHTML }}</p>
+		{{- end }}
 	</article>
 	{{- if trim .Content " \n\r\t" }}
 	<article class="hq-post hq-post-team">

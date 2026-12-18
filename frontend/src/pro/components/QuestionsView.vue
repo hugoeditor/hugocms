@@ -15,6 +15,7 @@ import { useAuthStore } from '../../stores/auth'
 import { errorText } from '../../i18n/apiMessage'
 import { useConfirm } from '../../util/confirm'
 import ProGate from '../../components/ProGate.vue'
+import WysiwygEditor from '../../components/WysiwygEditor.vue'
 
 // publish: Die App soll die Webseite jetzt veröffentlichen (Hugo-Lauf) — nach
 // einer Freigabe, damit die Seite ohne weiteren Handgriff online steht.
@@ -67,7 +68,13 @@ const openId = ref(null)
 
 function draftOf(entry) {
   if (!drafts.has(entry.id)) {
-    drafts.set(entry.id, { title: entry.title ?? '', text: entry.text ?? '', name: entry.name ?? '', answer: '' })
+    drafts.set(entry.id, {
+      title: entry.title ?? '',
+      text: entry.text ?? '',
+      name: entry.name ?? '',
+      topic: entry.topic ?? '',
+      answer: '',
+    })
   }
   return drafts.get(entry.id)
 }
@@ -90,7 +97,14 @@ function canApprove(entry) {
 
 async function approve(entry) {
   const d = draftOf(entry)
-  const ok = await store.approve({ id: entry.id, title: d.title, text: d.text, name: d.name, answer: d.answer })
+  const ok = await store.approve({
+    id: entry.id,
+    title: d.title,
+    text: d.text,
+    name: d.name,
+    topic: d.topic ?? '',
+    answer: d.answer,
+  })
   if (ok) {
     drafts.delete(entry.id)
     openId.value = null
@@ -257,6 +271,7 @@ function formatDate(iso) {
                 <span class="qst-entry-title">
                   {{ isReply(entry) ? $t('questions.replyTo', [entry.pageTitle || entry.page]) : entry.title }}
                 </span>
+                <v-chip v-if="entry.topic" size="small" variant="tonal" color="primary" label>{{ entry.topic }}</v-chip>
                 <span class="qst-entry-meta">
                   {{ entry.name || $t('questions.anonymous') }} · {{ formatDate(entry.createdAt) }}
                 </span>
@@ -296,6 +311,18 @@ function formatDate(iso) {
                   density="comfortable"
                   class="mb-3"
                 />
+                <v-select
+                  v-if="!isReply(entry) && store.topics.length"
+                  v-model="draftOf(entry).topic"
+                  :items="store.topics"
+                  :label="$t('questions.fieldTopic')"
+                  :hint="$t('questions.fieldTopicHint')"
+                  persistent-hint
+                  clearable
+                  variant="outlined"
+                  density="comfortable"
+                  class="mb-3"
+                />
                 <v-textarea
                   v-model="draftOf(entry).text"
                   :label="isReply(entry) ? $t('questions.fieldReply') : $t('questions.fieldText')"
@@ -325,17 +352,19 @@ function formatDate(iso) {
                     <div class="qst-email-hint">{{ $t('questions.fieldEmailHint') }}</div>
                   </div>
                 </div>
-                <v-textarea
-                  v-model="draftOf(entry).answer"
-                  :label="isReply(entry) ? $t('questions.fieldAnswerOptional') : $t('questions.fieldAnswer')"
-                  :hint="$t('questions.fieldAnswerHint')"
-                  persistent-hint
-                  rows="7"
-                  auto-grow
-                  variant="outlined"
-                  density="comfortable"
-                  class="qst-answer mt-4"
-                />
+                <!-- Antwort im visuellen Editor von HugoCMS (liefert Markdown). -->
+                <div class="qst-answer">
+                  <div class="qst-answer-label">
+                    {{ isReply(entry) ? $t('questions.fieldAnswerOptional') : $t('questions.fieldAnswer') }}
+                  </div>
+                  <WysiwygEditor
+                    embedded
+                    :model-value="draftOf(entry).answer"
+                    @update:model-value="draftOf(entry).answer = $event"
+                    @clipboard-denied="emit('notice', $t('questions.clipboardHint'))"
+                  />
+                  <div class="qst-answer-hint">{{ $t('questions.fieldAnswerHint') }}</div>
+                </div>
                 <div class="qst-actions">
                   <v-btn
                     variant="tonal"
@@ -473,7 +502,9 @@ function formatDate(iso) {
 .qst-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .qst-email-label { font-size: 0.8rem; color: rgba(0, 0, 0, 0.6); }
 .qst-email-hint { margin-top: 2px; font-size: 0.78rem; color: rgba(0, 0, 0, 0.6); }
-.qst-answer :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
+.qst-answer { margin-top: 18px; }
+.qst-answer-label { margin-bottom: 6px; font-weight: 600; }
+.qst-answer-hint { margin-top: 4px; font-size: 0.78rem; color: rgba(0, 0, 0, 0.6); }
 .qst-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 .qst-actions--closed { margin-top: 0; padding: 0 16px 14px; }
 .qst-note { margin: 10px 0 0; font-size: 0.85rem; color: rgba(0, 0, 0, 0.6); text-align: right; }

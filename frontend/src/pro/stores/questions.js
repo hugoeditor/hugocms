@@ -19,6 +19,7 @@ export const useQuestionsStore = defineStore('questions', {
     section: '', // Abschnitt unter dem Content-Ordner
     canSetup: false, // dieses Konto darf einrichten und schalten
     mailConfigured: false, // neue Beiträge werden per E-Mail gemeldet
+    topics: [], // Kategorien der Rubrik (aus der Abschnittsseite)
     entries: [], // wartende Beiträge, älteste zuerst
     setupResult: null, // Ergebnis der letzten Einrichtung ({created, skipped})
   }),
@@ -55,6 +56,7 @@ export const useQuestionsStore = defineStore('questions', {
       this.section = data.section ?? ''
       this.canSetup = data.canSetup ?? false
       this.mailConfigured = data.mailConfigured ?? false
+      this.topics = data.topics ?? []
       this.entries = data.entries ?? []
       this.loaded = true
     },

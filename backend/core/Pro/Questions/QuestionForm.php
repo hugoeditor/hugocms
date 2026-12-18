@@ -209,6 +209,50 @@ final class QuestionForm
         ];
     }
 
+    /** Höchstzahl und Höchstlänge der Kategorien einer Rubrik. */
+    public const TOPICS_MAX = 20;
+    public const TOPIC_MAX = 60;
+
+    /**
+     * Liest die Kategorien der Rubrik aus dem Seitenkopf ihrer Abschnittsseite
+     * (`topics`). Beide YAML-Schreibweisen gelten: die Liste in eckigen
+     * Klammern (`topics: ["Technik", "Preise"]`) und die Blockliste
+     * (`topics:` gefolgt von Zeilen mit `- Technik`). Ohne Eintrag gibt es
+     * keine Kategorien — dann fragt das Formular auch nicht danach.
+     *
+     * @return list<string>
+     */
+    public static function topics(string $raw): array
+    {
+        if (preg_match('/\A---\n(.*?)\n---/s', str_replace("\r\n", "\n", $raw), $m) !== 1) {
+            return [];
+        }
+        $found = [];
+        if (preg_match('/^topics:[ \t]*(\[.*\])[ \t]*$/m', $m[1], $inline) === 1) {
+            $decoded = json_decode($inline[1], true);
+            if (!is_array($decoded)) {
+                // Einfache Anführungszeichen oder gar keine: an den Kommas trennen.
+                $decoded = explode(',', trim($inline[1], '[]'));
+            }
+            $found = $decoded;
+        } elseif (preg_match('/^topics:[ \t]*\n((?:[ \t]*-[ \t]+.*\n?)+)/m', $m[1] . "\n", $block) === 1) {
+            preg_match_all('/^[ \t]*-[ \t]+(.*)$/m', $block[1], $items);
+            $found = $items[1];
+        }
+        $topics = [];
+        foreach ($found as $topic) {
+            if (!is_string($topic)) {
+                continue;
+            }
+            $topic = trim(trim($topic), "\"'");
+            if ($topic !== '' && mb_strlen($topic) <= self::TOPIC_MAX && !in_array($topic, $topics, true)) {
+                $topics[] = $topic;
+            }
+        }
+
+        return array_slice($topics, 0, self::TOPICS_MAX);
+    }
+
     /** @param array<string, mixed> $request */
     private static function stringOf(array $request, string $key): string
     {
