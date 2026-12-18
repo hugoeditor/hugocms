@@ -16,7 +16,9 @@ import { errorText } from '../../i18n/apiMessage'
 import { useConfirm } from '../../util/confirm'
 import ProGate from '../../components/ProGate.vue'
 
-const emit = defineEmits(['activate-license', 'notice'])
+// publish: Die App soll die Webseite jetzt veröffentlichen (Hugo-Lauf) — nach
+// einer Freigabe, damit die Seite ohne weiteren Handgriff online steht.
+const emit = defineEmits(['activate-license', 'notice', 'publish'])
 
 const { t, locale } = useI18n()
 const store = useQuestionsStore()
@@ -92,7 +94,10 @@ async function approve(entry) {
   if (ok) {
     drafts.delete(entry.id)
     openId.value = null
-    emit('notice', t('questions.approved'))
+    // Kann diese Installation bauen, geht die Seite sofort online; sonst bleibt
+    // es beim Hinweis auf die nächste Veröffentlichung.
+    if (auth.buildable) emit('publish')
+    else emit('notice', t('questions.approved'))
   }
 }
 
@@ -258,7 +263,26 @@ function formatDate(iso) {
                 <v-icon :icon="openId === entry.id ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="22" />
               </button>
 
-              <p v-if="openId !== entry.id" class="qst-entry-preview">{{ entry.text }}</p>
+              <template v-if="openId !== entry.id">
+                <p class="qst-entry-preview">{{ entry.text }}</p>
+                <!-- Beide Wege schon am zugeklappten Beitrag sichtbar: Verwerfen
+                     soll niemand erst suchen müssen. -->
+                <div class="qst-actions qst-actions--closed">
+                  <v-btn
+                    variant="tonal"
+                    color="error"
+                    prepend-icon="mdi-delete-outline"
+                    :disabled="store.busy"
+                    @click="discard(entry)"
+                  >
+                    {{ $t('questions.discard') }}
+                  </v-btn>
+                  <v-spacer />
+                  <v-btn color="primary" prepend-icon="mdi-reply" @click="toggle(entry)">
+                    {{ isReply(entry) ? $t('questions.review') : $t('questions.answer') }}
+                  </v-btn>
+                </div>
+              </template>
 
               <div v-else class="qst-entry-body">
                 <v-text-field
@@ -314,7 +338,7 @@ function formatDate(iso) {
                 />
                 <div class="qst-actions">
                   <v-btn
-                    variant="text"
+                    variant="tonal"
                     color="error"
                     size="large"
                     prepend-icon="mdi-delete-outline"
@@ -332,10 +356,12 @@ function formatDate(iso) {
                     :disabled="!canApprove(entry)"
                     @click="approve(entry)"
                   >
-                    {{ $t('questions.approve') }}
+                    {{ auth.buildable ? $t('questions.approvePublish') : $t('questions.approve') }}
                   </v-btn>
                 </div>
-                <p class="qst-note">{{ $t('questions.approveHint') }}</p>
+                <p class="qst-note">
+                  {{ auth.buildable ? $t('questions.approvePublishHint') : $t('questions.approveHint') }}
+                </p>
               </div>
             </article>
           </template>
@@ -449,6 +475,7 @@ function formatDate(iso) {
 .qst-email-hint { margin-top: 2px; font-size: 0.78rem; color: rgba(0, 0, 0, 0.6); }
 .qst-answer :deep(textarea) { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9rem; }
 .qst-actions { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
+.qst-actions--closed { margin-top: 0; padding: 0 16px 14px; }
 .qst-note { margin: 10px 0 0; font-size: 0.85rem; color: rgba(0, 0, 0, 0.6); text-align: right; }
 
 @media (max-width: 700px) {

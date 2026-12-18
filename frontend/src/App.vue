@@ -1104,7 +1104,7 @@ async function cancelBuild() {
             <ReviewQueueView @open-status="openStatusView" />
             <!-- Rubrik „Fragen & Antworten“ (Pro): Eingang, Freigabe und
                  Einrichtung. Overlay wie die Freigabe-Warteschlange. -->
-            <QuestionsView @activate-license="licenseOpen = true" @notice="notice = $event" />
+            <QuestionsView @activate-license="licenseOpen = true" @notice="notice = $event" @publish="build" />
             <!-- Hyperlink-Suche: Overlay über dem Dateimanager, aus der
                  Werkzeugschiene geöffnet. Der Suchlauf lebt im Store und läuft
                  auch weiter, wenn die Ansicht zwischendurch geschlossen wird. -->

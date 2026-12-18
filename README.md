@@ -1371,7 +1371,9 @@ Erst die Freigabe legt über `FileService` die Datei an:
 - Beitrag zu einer Frage: `<abschnitt>/<kurzname>/reply-<zeit>-<hex>.md` mit
   `author`, `reply`; der Rumpf ist die (optionale) Antwort darauf.
 
-Sichtbar wird die Seite mit der nächsten Veröffentlichung. Mit `closed: true`
+Nach der Freigabe stößt die Oberfläche sofort die Veröffentlichung an (Hugo-Lauf),
+sofern die Webseite bauen kann; sonst erscheint die Seite mit der nächsten
+Veröffentlichung. Mit `closed: true`
 im Seitenkopf einer Frage nimmt sie keine weiteren Beiträge an. Die
 E-Mail-Adresse des Besuchers wird nie veröffentlicht und mit Freigabe oder
 Verwerfen gelöscht. Ist `[mail]` konfiguriert, meldet HugoCMS jeden neuen
