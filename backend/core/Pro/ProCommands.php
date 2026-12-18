@@ -23,6 +23,8 @@ use HugoCMS\FileManager\Pro\Audit\AuditService;
 use HugoCMS\FileManager\Pro\Audit\ContentQualityService;
 use HugoCMS\FileManager\Pro\Audit\RuleCatalog;
 use HugoCMS\FileManager\Pro\Audit\Sitemap;
+use HugoCMS\FileManager\Pro\Questions\QuestionForm;
+use HugoCMS\FileManager\Pro\Questions\QuestionStore;
 use HugoCMS\FileManager\Review\ReviewStore;
 use HugoCMS\FileManager\Setup;
 use HugoCMS\FileManager\SiteKey;
@@ -5470,5 +5472,511 @@ trait ProCommands
         unset($issue);
 
         return $report;
+    }
+
+    // --- Fragen & Antworten (Pro-Funktion) ---------------------------------
+    //
+    // Besucher der Webseite stellen über ein Formular Fragen und schreiben
+    // Beiträge zu veröffentlichten Fragen. Ein Beitrag wartet im Eingang
+    // ({@see QuestionStore}, außerhalb des Content-Baums), bis ihn ein
+    // angemeldeter Benutzer beantwortet und freigibt; erst dann entsteht die
+    // Datei unter content/<Abschnitt>/:
+    //
+    //   <Abschnitt>/<kurzname>/index.md       Seitenkopf: title, asker, question
+    //                                         Text darunter: die Antwort
+    //   <Abschnitt>/<kurzname>/reply-*.md     Seitenkopf: author, reply
+    //                                         Text darunter: die Antwort darauf
+    //
+    // questiontoken und questionsubmit sind die EINZIGEN Befehle neben dem
+    // Login, die ohne Anmeldung arbeiten — und die einzigen, die ein Fremder
+    // zum Schreiben nutzen kann. Sie schreiben deshalb ausschließlich in den
+    // Eingang, nie in einen Mount, und nur, wenn die Rubrik für diese Webseite
+    // eingeschaltet ist ([questions] enabled) und eine Pro-Lizenz vorliegt.
+
+    /** Beiträge je Absender in zehn Minuten. */
+    private const int QUESTION_PER_SENDER_SHORT = 3;
+
+    /** Beiträge je Absender in 24 Stunden. */
+    private const int QUESTION_PER_SENDER_DAY = 8;
+
+    /** Beiträge aller Absender in 24 Stunden. */
+    private const int QUESTION_TOTAL_DAY = 60;
+
+    /** Obergrenze wartender Beiträge — darüber nimmt das Formular nichts mehr an. */
+    private const int QUESTION_PENDING_MAX = 200;
+
+    /** Mitgelieferte Hugo-Vorlagen der Rubrik. */
+    private const string QUESTION_TEMPLATE_DIR = __DIR__ . '/Questions/templates';
+
+    /** Eingang der Rubrik (je Webseite getrennt, wie die Freigabe-Entwürfe). */
+    private function questionStore(): QuestionStore
+    {
+        if ($this->hugo === null) {
+            throw new ApiException('ECONFIG', 409, 'QUESTION-NO-PROJECT');
+        }
+
+        return new QuestionStore(__DIR__ . '/../../var/questions/' . sha1((string) $this->hugo['source']));
+    }
+
+    /**
+     * Schranke der beiden öffentlichen Befehle. Ist die Rubrik aus, fehlt die
+     * Lizenz oder das Projekt, heißt die Antwort schlicht „gibt es nicht“ —
+     * ein Fremder soll daraus nichts über die Installation ablesen.
+     */
+    private function requireQuestionsOpen(): void
+    {
+        if ($this->hugo === null || !$this->questions['enabled'] || !$this->license()->isPro()) {
+            throw ApiException::notFound('QUESTION-DISABLED');
+        }
+    }
+
+    /** Realpfad des Abschnitts unter dem Content-Ordner, oder null, wenn er fehlt. */
+    private function questionSectionDir(): ?string
+    {
+        $content = $this->hugoContentDirReal();
+        if ($content === null) {
+            return null;
+        }
+        $dir = realpath($content . '/' . $this->questions['section']);
+
+        return $dir !== false && is_dir($dir) && str_starts_with($dir . '/', $content . '/') ? $dir : null;
+    }
+
+    /**
+     * questiontoken — signierte Zeitmarke für das Formular der Webseite.
+     * Öffentlich, ohne Sitzung und ohne Cookie.
+     */
+    private function cmdQuestionToken(): array
+    {
+        $this->requireQuestionsOpen();
+
+        return QuestionForm::issueToken($this->questionStore()->secret());
+    }
+
+    /**
+     * questionsubmit — nimmt eine Frage oder einen Beitrag aus dem Formular der
+     * Webseite entgegen und legt ihn in den Eingang. Öffentlich: keine
+     * Anmeldung, kein CSRF-Token (es gibt keine Sitzung, an die es gebunden
+     * wäre). Den Schutz übernehmen Herkunftsprüfung, Köderfeld, signierte
+     * Zeitmarke, Mengenbegrenzung und die Obergrenze des Eingangs.
+     *
+     * @param array<string, mixed> $request title, text, name, email, page, consent, website, t, s, lang
+     */
+    private function cmdQuestionSubmit(array $request): array
+    {
+        $this->requireQuestionsOpen();
+        $this->requireMethod('POST', false);
+        $this->requireSameOrigin();
+
+        // Köderfeld: Menschen sehen es nicht. Ist es gefüllt, wird der Beitrag
+        // stillschweigend verworfen — der Absender erfährt nicht, woran es lag.
+        $bait = $request['website'] ?? '';
+        if (!is_string($bait) || trim($bait) !== '') {
+            return ['received' => true];
+        }
+
+        $store = $this->questionStore();
+        QuestionForm::checkToken(
+            $store->secret(),
+            is_string($request['t'] ?? null) ? $request['t'] : '',
+            is_string($request['s'] ?? null) ? $request['s'] : '',
+        );
+        if (!filter_var($request['consent'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            throw new ApiException('EINVAL', 422, 'QUESTION-CONSENT-MISSING');
+        }
+
+        $page = is_string($request['page'] ?? null) ? trim($request['page']) : '';
+        $isReply = $page !== '';
+        $input = QuestionForm::validate($request, $isReply);
+
+        $pageTitle = '';
+        if ($isReply) {
+            // Nur der Kurzname einer veröffentlichten, offenen Frage — nie ein Pfad.
+            $section = $this->questionSectionDir();
+            $raw = $section !== null && preg_match(QuestionForm::SLUG_PATTERN, $page) === 1
+                ? @file_get_contents($section . '/' . $page . '/index.md', false, null, 0, 20000)
+                : false;
+            $info = is_string($raw) ? QuestionForm::inspect($raw) : null;
+            if ($info === null || $info['draft']) {
+                throw ApiException::notFound('QUESTION-PAGE-NOT-FOUND');
+            }
+            if ($info['closed']) {
+                throw ApiException::denied('QUESTION-PAGE-CLOSED');
+            }
+            $pageTitle = $info['title'];
+        }
+
+        // Begrenzungen erst nach der inhaltlichen Prüfung: Ein Tippfehler im
+        // Formular soll das Kontingent nicht aufbrauchen.
+        if ($store->count() >= self::QUESTION_PENDING_MAX) {
+            $this->logger->warning('Fragen & Antworten: Obergrenze wartender Beiträge erreicht — Annahme ausgesetzt.');
+            throw new ApiException('ERATE', 429, 'QUESTION-BUSY');
+        }
+        $sender = hash_hmac('sha256', self::questionSenderAddress(), $store->secret());
+        $refused = $store->admit($sender, self::QUESTION_PER_SENDER_SHORT, self::QUESTION_PER_SENDER_DAY, self::QUESTION_TOTAL_DAY);
+        if ($refused === 'sender') {
+            throw new ApiException('ERATE', 429, 'QUESTION-RATE-LIMIT');
+        }
+        if ($refused === 'total') {
+            $this->logger->warning('Fragen & Antworten: Tagesgrenze aller Absender erreicht — Annahme ausgesetzt.');
+            throw new ApiException('ERATE', 429, 'QUESTION-BUSY');
+        }
+
+        $entry = [
+            'kind' => $isReply ? 'reply' : 'question',
+            'page' => $page,
+            'pageTitle' => $pageTitle,
+            'title' => $input['title'],
+            'text' => $input['text'],
+            'name' => $input['name'],
+            'email' => $input['email'],
+            'createdAt' => gmdate('c'),
+        ];
+        $id = $store->add($entry);
+        $this->logger->info(sprintf('Fragen & Antworten: %s eingegangen (%s).', $isReply ? 'Beitrag' : 'Frage', $id));
+        $this->notifyQuestion($entry, strtolower(substr((string) (is_string($request['lang'] ?? null) ? $request['lang'] : ''), 0, 2)));
+
+        return ['received' => true];
+    }
+
+    /**
+     * Beiträge müssen aus einer Seite dieser Webseite kommen. Browser schicken
+     * bei POST die Herkunft mit; fehlt sie ganz (sehr alte Browser),
+     * entscheidet die Zeitmarke.
+     */
+    private function requireSameOrigin(): void
+    {
+        $origin = (string) ($_SERVER['HTTP_ORIGIN'] ?? '');
+        if ($origin !== '' && strtolower((string) parse_url($origin, PHP_URL_HOST)) !== SiteKey::host($_SERVER)) {
+            throw ApiException::denied('QUESTION-FOREIGN-ORIGIN');
+        }
+        $site = (string) ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '');
+        if ($site !== '' && $site !== 'same-origin') {
+            throw ApiException::denied('QUESTION-FOREIGN-ORIGIN');
+        }
+    }
+
+    /**
+     * Adresse des Absenders für die Mengenbegrenzung. Hinter Cloudflare steht
+     * die echte Adresse in CF-Connecting-IP; REMOTE_ADDR wäre dort ein Rechner
+     * von Cloudflare und für alle Besucher gleich. Wer den Kopf fälscht, umgeht
+     * damit nur die Grenze je Absender — Tagesgrenze und Obergrenze des
+     * Eingangs gelten für alle zusammen.
+     */
+    private static function questionSenderAddress(): string
+    {
+        $forwarded = (string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? '');
+        if ($forwarded !== '' && filter_var($forwarded, FILTER_VALIDATE_IP) !== false) {
+            return $forwarded;
+        }
+
+        return (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+    }
+
+    /**
+     * Benachrichtigt den Betreiber über einen neuen Beitrag ([mail] der
+     * hugocms.ini). Ohne Mailkonfiguration geschieht nichts — der Beitrag
+     * steht trotzdem im Eingang, und die Werkzeugleiste zeigt die Zahl. Ein
+     * Versandfehler darf die Annahme nicht scheitern lassen.
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function notifyQuestion(array $entry, string $lang): void
+    {
+        if (empty($this->mail['configured'])) {
+            return;
+        }
+        $host = SiteKey::host($_SERVER);
+        $reply = $entry['kind'] === 'reply';
+        $name = (string) $entry['name'];
+        $email = (string) $entry['email'];
+        if ($lang === 'de') {
+            $subject = ($reply ? 'Neuer Beitrag auf ' : 'Neue Frage auf ') . $host . ': ' . ($reply ? (string) $entry['pageTitle'] : (string) $entry['title']);
+            $body = ($reply ? 'Neuer Beitrag zur Frage „' . $entry['pageTitle'] . '“' : 'Neue Frage: ' . $entry['title']) . "\n\n"
+                . 'Name: ' . ($name !== '' ? $name : '(nicht angegeben)') . "\n"
+                . 'E-Mail: ' . ($email !== '' ? $email : '(nicht angegeben)') . " – wird nicht veröffentlicht\n\n"
+                . $entry['text'] . "\n\n-----\n"
+                . "Der Beitrag ist noch nicht öffentlich. Beantworten und freigeben können Sie ihn\n"
+                . "in HugoCMS unter „Fragen“.\n";
+        } else {
+            $subject = ($reply ? 'New reply on ' : 'New question on ') . $host . ': ' . ($reply ? (string) $entry['pageTitle'] : (string) $entry['title']);
+            $body = ($reply ? 'New reply to the question "' . $entry['pageTitle'] . '"' : 'New question: ' . $entry['title']) . "\n\n"
+                . 'Name: ' . ($name !== '' ? $name : '(not given)') . "\n"
+                . 'Email: ' . ($email !== '' ? $email : '(not given)') . " – will not be published\n\n"
+                . $entry['text'] . "\n\n-----\n"
+                . "The post is not public yet. Answer and approve it in HugoCMS under \"Questions\".\n";
+        }
+        try {
+            $this->buildMailer()->send((string) $this->mail['to'], $subject, $body);
+        } catch (Throwable $e) {
+            $this->logger->warning('Fragen & Antworten: Benachrichtigung fehlgeschlagen: ' . $e->getMessage());
+        }
+    }
+
+    /** Gemeinsamer Einstieg der Befehle für angemeldete Benutzer. */
+    private function requireQuestions(): void
+    {
+        $this->requireAuth();
+        $this->requirePro();
+        if ($this->hugo === null) {
+            throw new ApiException('ECONFIG', 409, 'QUESTION-NO-PROJECT');
+        }
+    }
+
+    /**
+     * questionlist — Zustand der Rubrik und die wartenden Beiträge.
+     *
+     * `installed` sagt, ob der Abschnitt im Content-Ordner existiert (die
+     * Einrichtung legt ihn an); `canSetup`, ob dieses Konto einrichten darf.
+     */
+    private function cmdQuestionList(): array
+    {
+        $this->requireQuestions();
+
+        return [
+            'enabled' => $this->questions['enabled'],
+            'section' => $this->questions['section'],
+            'installed' => $this->questionSectionDir() !== null,
+            'canSetup' => $this->mountsPath !== null && $this->auth->can('config.manage'),
+            'mailConfigured' => !empty($this->mail['configured']),
+            'entries' => $this->questionStore()->list(),
+        ];
+    }
+
+    /**
+     * questionapprove — gibt einen Beitrag frei: schreibt die Datei in den
+     * Abschnitt der Rubrik (draft: false) und entfernt den Eintrag aus dem
+     * Eingang. Sichtbar wird die Seite mit der nächsten Veröffentlichung.
+     *
+     * Der Benutzer darf Titel, Text und Namen vorher richten (Tippfehler,
+     * Kürzung); `answer` ist die Antwort als Markdown. Eine Frage braucht eine
+     * Antwort, ein Beitrag nicht — manche Ergänzung steht für sich.
+     *
+     * Geschrieben wird über FileService in dem Mount, der den Abschnitt
+     * enthält: Einsperrung, Schreibrecht und erlaubte Endungen gelten wie bei
+     * jeder anderen Datei.
+     *
+     * @param array<string, mixed> $request id, title, text, name, answer
+     */
+    private function cmdQuestionApprove(array $request): array
+    {
+        $this->requireQuestions();
+        $this->requireMethod('POST');
+        $store = $this->questionStore();
+        $entry = $store->get($this->requireParam($request, 'id'));
+        $isReply = ($entry['kind'] ?? '') === 'reply';
+
+        $text = QuestionForm::clean($this->optionalParam($request, 'text'), true);
+        $name = QuestionForm::clean($this->optionalParam($request, 'name'), false);
+        $title = QuestionForm::clean($this->optionalParam($request, 'title'), false);
+        $answer = trim($this->optionalParam($request, 'answer'));
+        if ($text === '' || (!$isReply && $title === '')) {
+            throw ApiException::badRequest('PARAM-MISSING', [$text === '' ? 'text' : 'title']);
+        }
+        if (!$isReply && $answer === '') {
+            throw ApiException::badRequest('QUESTION-ANSWER-MISSING');
+        }
+        if (mb_strlen($title) > QuestionForm::TITLE_MAX || mb_strlen($text) > QuestionForm::TEXT_MAX
+            || mb_strlen($name) > QuestionForm::NAME_MAX || strlen($answer) > QuestionForm::ANSWER_MAX) {
+            throw ApiException::badRequest('QUESTION-TOO-LONG');
+        }
+
+        $sectionDir = $this->questionSectionDir();
+        $section = $sectionDir !== null ? $this->resolver->locate($sectionDir) : null;
+        if ($section === null) {
+            throw new ApiException('ECONFIG', 409, 'QUESTION-NOT-INSTALLED');
+        }
+        $mount = $section['mount'];
+        $this->requirePermission($mount, 'write');
+
+        $created = strtotime((string) ($entry['createdAt'] ?? '')) ?: time();
+        $date = date('c', $created);
+        if ($isReply) {
+            $page = (string) ($entry['page'] ?? '');
+            if (preg_match(QuestionForm::SLUG_PATTERN, $page) !== 1 || !is_file($sectionDir . '/' . $page . '/index.md')) {
+                throw ApiException::notFound('QUESTION-PAGE-NOT-FOUND');
+            }
+            $file = 'reply-' . date('Ymd-His', $created) . '-' . bin2hex(random_bytes(2)) . '.md';
+            $rel = ($section['rel'] === '' ? '' : $section['rel'] . '/') . $page . '/' . $file;
+            $content = QuestionForm::document([
+                'title' => trim(($name !== '' ? $name . ', ' : '') . date('Y-m-d H:i', $created)),
+                'date' => $date,
+                'draft' => false,
+                'author' => $name,
+                'reply' => $text,
+            ], $answer);
+        } else {
+            $base = QuestionForm::slug($title);
+            $page = $base;
+            for ($i = 2; file_exists($sectionDir . '/' . $page); $i++) {
+                $page = $base . '-' . $i;
+            }
+            $this->files->makeDir($mount, $section['rel'], $sectionDir, $page);
+            $rel = ($section['rel'] === '' ? '' : $section['rel'] . '/') . $page . '/index.md';
+            $content = QuestionForm::document([
+                'title' => $title,
+                'date' => $date,
+                'draft' => false,
+                'asker' => $name,
+                'question' => $text,
+            ], $answer);
+        }
+        $meta = $this->files->writeText($mount, $rel, $mount->root() . '/' . $rel, $content);
+        $store->delete((string) $entry['id']);
+        $this->logger->info(sprintf('Fragen & Antworten: %s freigegeben: %s/%s', $isReply ? 'Beitrag' : 'Frage', $mount->name(), $rel));
+
+        return [
+            'approved' => true,
+            'page' => $page,
+            'fileId' => $this->resolver->encodeId($mount->name(), $rel),
+            'file' => $meta,
+        ];
+    }
+
+    /** questiondiscard — verwirft einen Beitrag aus dem Eingang (samt E-Mail-Adresse). */
+    private function cmdQuestionDiscard(array $request): array
+    {
+        $this->requireQuestions();
+        $this->requireMethod('POST');
+        $id = $this->requireParam($request, 'id');
+        $store = $this->questionStore();
+        $store->get($id); // 404, falls unbekannt
+        $store->delete($id);
+        $this->logger->info("Fragen & Antworten: Beitrag verworfen ({$id}).");
+
+        return ['discarded' => true];
+    }
+
+    /** Nur Administratoren richten die Rubrik ein oder schalten sie. */
+    private function requireQuestionsAdmin(): void
+    {
+        $this->requireQuestions();
+        if (!$this->auth->can('config.manage')) {
+            throw ApiException::denied('OPERATION-NOT-ALLOWED', ['config.manage']);
+        }
+        if ($this->mountsPath === null) {
+            throw new ApiException('ECONFIG', 409, 'MOUNT-ADMIN-UNAVAILABLE');
+        }
+    }
+
+    /**
+     * questionsetup — richtet die Rubrik für diese Webseite ein: kopiert die
+     * mitgelieferten Hugo-Vorlagen in das Projekt, legt die Abschnittsseite an
+     * und schaltet die Annahme ein.
+     *
+     * Vorhandene Dateien werden NICHT überschrieben — wer die Vorlagen an
+     * seine Webseite angepasst hat, behält seine Fassung; ein erneuter Aufruf
+     * ergänzt nur Fehlendes. Geschrieben wird über FileService in den Mounts,
+     * die die Zielordner enthalten.
+     *
+     * @param array<string, mixed> $request section (Pfad unter dem Content-Ordner), lang (de|en)
+     */
+    private function cmdQuestionSetup(array $request): array
+    {
+        $this->requireQuestionsAdmin();
+        $this->requireMethod('POST');
+
+        $sectionName = MountConfig::questionsSection($request['section'] ?? '');
+        if ($sectionName === null) {
+            throw ApiException::badRequest('QUESTION-SECTION-INVALID');
+        }
+        $lang = ($request['lang'] ?? '') === 'de' ? 'de' : 'en';
+        $source = realpath((string) $this->hugo['source']);
+        $content = $this->hugoContentDirReal();
+        if ($source === false || $content === null) {
+            throw new ApiException('ECONFIG', 500, 'HUGO-SOURCE-MISSING', [(string) $this->hugo['source']]);
+        }
+
+        // Hugo sucht die Vorlagen eines Abschnitts unter layouts/<Abschnitt> —
+        // bei „de/fragen“ (Sprachen in Verzeichnissen) ist das „fragen“.
+        $type = basename($sectionName);
+        $plan = [
+            ['layouts/section/list.html', $source . '/layouts/' . $type . '/list.html'],
+            ['layouts/section/single.html', $source . '/layouts/' . $type . '/single.html'],
+            ['layouts/section/single.md', $source . '/layouts/' . $type . '/single.md'],
+            ['layouts/partials/questions/form.html', $source . '/layouts/partials/questions/form.html'],
+            ['layouts/partials/questions/texts.html', $source . '/layouts/partials/questions/texts.html'],
+            ['layouts/partials/questions/style.html', $source . '/layouts/partials/questions/style.html'],
+            ['layouts/partials/questions/script.html', $source . '/layouts/partials/questions/script.html'],
+            ['content/_index.' . $lang . '.md', $content . '/' . $sectionName . '/_index.md'],
+        ];
+
+        $created = [];
+        $skipped = [];
+        foreach ($plan as [$template, $target]) {
+            $short = substr($target, strlen($source) + 1);
+            if (file_exists($target)) {
+                $skipped[] = $short;
+                continue;
+            }
+            $text = @file_get_contents(self::QUESTION_TEMPLATE_DIR . '/' . $template);
+            if ($text === false) {
+                throw new ApiException('EIO', 500, 'QUESTION-TEMPLATE-MISSING', [$template]);
+            }
+            $this->questionWriteNew($target, $text);
+            $created[] = $short;
+        }
+
+        Config::updateSections($this->mountsPath, ['questions' => ['enabled' => 'true', 'section' => $sectionName]]);
+        $this->questions = ['enabled' => true, 'section' => $sectionName];
+        $this->logger->info(sprintf('Fragen & Antworten eingerichtet (Abschnitt %s): %d Datei(en) angelegt, %d vorhanden.', $sectionName, count($created), count($skipped)));
+
+        return ['installed' => true, 'section' => $sectionName, 'created' => $created, 'skipped' => $skipped];
+    }
+
+    /**
+     * Legt eine Datei der Einrichtung an — samt fehlender Ordner. Der Zielort
+     * muss in einem Mount mit Schreibrecht liegen; gesucht wird der tiefste
+     * vorhandene Ordner auf dem Weg dorthin, von dem aus FileService die
+     * fehlenden Ordner und die Datei anlegt.
+     */
+    private function questionWriteNew(string $target, string $text): void
+    {
+        $missing = [];
+        $dir = dirname($target);
+        while (!is_dir($dir)) {
+            array_unshift($missing, basename($dir));
+            $parent = dirname($dir);
+            if ($parent === $dir) {
+                break;
+            }
+            $dir = $parent;
+        }
+        $real = realpath($dir);
+        $place = $real !== false ? $this->resolver->locate($real) : null;
+        if ($place === null) {
+            throw ApiException::denied('QUESTION-SETUP-NO-MOUNT', [dirname($target)]);
+        }
+        $mount = $place['mount'];
+        $this->requirePermission($mount, 'write');
+        $rel = $place['rel'];
+        $abs = $real;
+        foreach ($missing as $name) {
+            $this->files->makeDir($mount, $rel, $abs, $name);
+            $rel = $rel === '' ? $name : $rel . '/' . $name;
+            $abs .= '/' . $name;
+        }
+        $name = basename($target);
+        $this->files->writeText($mount, $rel === '' ? $name : $rel . '/' . $name, $abs . '/' . $name, $text);
+    }
+
+    /**
+     * questionsettings — schaltet die Annahme ein oder aus. Aus heißt: Das
+     * Formular der Webseite nimmt nichts mehr an; Veröffentlichtes und der
+     * Eingang bleiben, wie sie sind.
+     */
+    private function cmdQuestionSettings(array $request): array
+    {
+        $this->requireQuestionsAdmin();
+        $this->requireMethod('POST');
+        $enabled = filter_var($request['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        Config::updateSections($this->mountsPath, ['questions' => [
+            'enabled' => $enabled ? 'true' : 'false',
+            'section' => $this->questions['section'],
+        ]]);
+        $this->questions['enabled'] = $enabled;
+        $this->logger->info('Fragen & Antworten: Annahme ' . ($enabled ? 'eingeschaltet' : 'ausgeschaltet') . '.');
+
+        return ['enabled' => $enabled];
     }
 }

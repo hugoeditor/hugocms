@@ -219,6 +219,18 @@ label = Alle Dateien
 ;changelog = false
 ;changelog_path = "de/changelog.md, en/changelog.md"
 
+; Reservierte Sektion [questions] (KEIN Mount): Rubrik „Fragen & Antworten“
+; (Pro). Besucher stellen über ein Formular Fragen; die Beiträge warten im CMS
+; (Ansicht „Fragen“) auf die Freigabe.
+; NICHT von Hand anlegen: Der Knopf „Rubrik einrichten“ kopiert die Hugo-Vorlagen
+; in das Projekt und schreibt diese Sektion (nur Administratoren).
+;   enabled   Annahme neuer Beiträge an oder aus. Veröffentlichte Fragen
+;             bleiben auch ausgeschaltet sichtbar.
+;   section   Abschnitt unter dem Content-Ordner. Standard: questions
+;[questions]
+;enabled = "true"
+;section = "fragen"
+
 ; Reservierte Sektion [shop] (KEIN Mount): Shop-Erweiterung (Anbindung an
 ; OpensourceERP). Ist sie eingeschaltet und ein Schlüssel hinterlegt, darf
 ; OpensourceERP die shop*-Befehle dieser Webseite ohne Sitzung aufrufen

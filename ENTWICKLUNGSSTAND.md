@@ -96,6 +96,11 @@ jeweils getestete Fassung liegt fertig gebaut im Repo
   seo-success mit Note, Verlaufskurve, Befunden und Export.
 - **Spracheingabe**: Diktat über denselben Dienst; der Dienstschlüssel bleibt
   serverseitig.
+- **Fragen & Antworten**: moderierte Rubrik — Besucher stellen über ein
+  Formular Fragen und haken zu beantworteten Fragen nach; Beiträge warten im
+  Eingang (außerhalb der Webseite) auf die Freigabe, die Antwort entsteht im
+  CMS. Einrichtung per Knopf (Hugo-Vorlagen de/en werden kopiert), Spamschutz
+  und Mengenbegrenzung eingebaut, Benachrichtigung per E-Mail.
 
 ### Betrieb
 

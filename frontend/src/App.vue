@@ -15,6 +15,7 @@ import TrashView from './components/TrashView.vue'
 import AuditView from './pro/components/AuditView.vue'
 import ContentQualityView from './pro/components/ContentQualityView.vue'
 import ReviewQueueView from './components/ReviewQueueView.vue'
+import QuestionsView from './pro/components/QuestionsView.vue'
 import LinkScanView from './components/LinkScanView.vue'
 import EditorPanel from './components/EditorPanel.vue'
 import ReconfigureView from './components/ReconfigureView.vue'
@@ -29,6 +30,7 @@ import { useAssistantStore } from './stores/assistant'
 import { useHelpStore } from './stores/help'
 import { useAuditContentStore } from './pro/stores/auditContent'
 import { useReviewStore } from './stores/review'
+import { useQuestionsStore } from './pro/stores/questions'
 import { useLinkScanStore } from './stores/linkScan'
 import { useStatusStore } from './stores/status'
 import { useUsersStore } from './pro/stores/users'
@@ -70,6 +72,7 @@ const assistant = useAssistantStore()
 const help = useHelpStore()
 const auditContent = useAuditContentStore()
 const review = useReviewStore()
+const questions = useQuestionsStore()
 const linkScan = useLinkScanStore()
 const status = useStatusStore()
 const users = useUsersStore()
@@ -235,6 +238,11 @@ async function loadMounts() {
   if (auth.review) {
     review.fetch().catch(() => {})
   }
+  // Ebenso die Zahl wartender Fragen der Rubrik „Fragen & Antworten“ — nur,
+  // wenn die Rubrik für diese Webseite eingeschaltet ist.
+  if (auth.questions) {
+    questions.fetch().catch(() => {})
+  }
   // Ebenso den Systemstatus: Nur so kann das Warnzeichen an der
   // Werkzeugschiene auf eine stehende Cron-Aufgabe hinweisen, bevor jemand
   // die Ansicht überhaupt öffnet. Rein lokal ermittelt, kein Aufruf nach außen.
@@ -293,6 +301,7 @@ async function leaveEditorThen(action) {
   help.close()
   auditContent.closeDialog()
   review.closeQueue()
+  questions.close()
   linkScan.close()
   status.close()
   users.close()
@@ -336,6 +345,15 @@ function openReviewQueue() {
     return
   }
   leaveEditorThen(() => review.openQueue())
+}
+
+// Rubrik „Fragen & Antworten“ öffnen/schließen — Umschalter wie die Freigabe.
+function openQuestions() {
+  if (questions.open) {
+    questions.close()
+    return
+  }
+  leaveEditorThen(() => questions.show())
 }
 
 // Hyperlink-Suche öffnen/schließen — Umschalter wie die übrigen Overlays. Ein
@@ -864,6 +882,25 @@ async function cancelBuild() {
                 </template>
               </v-tooltip>
 
+              <!-- Rubrik „Fragen & Antworten“ (Pro): Eingang der Beiträge von
+                   Besuchern. Sichtbar, sobald das Backend die Funktion kennt —
+                   ohne Lizenz erklärt die Ansicht, was sie kann (ProGate). -->
+              <v-tooltip v-if="auth.features.questions" :text="$t('questions.open')" location="right" :disabled="!toolbarCollapsed">
+                <template #activator="{ props }">
+                  <button
+                    v-bind="props"
+                    type="button"
+                    class="nemo-tool-btn"
+                    :class="{ active: questions.open }"
+                    @click="openQuestions"
+                  >
+                    <v-icon icon="mdi-forum-outline" size="20" />
+                    <span v-if="questions.count" class="nemo-tool-badge">{{ questions.count }}</span>
+                    <span class="nemo-tool-label">{{ $t('questions.open') }}</span>
+                  </button>
+                </template>
+              </v-tooltip>
+
               <!-- KI-Assistent: immer sichtbar. Fehlt der KI-Schlüssel, meldet
                    sich der Klick mit einem Hinweis und bietet die Konfiguration an. -->
               <v-tooltip :text="$t('assistant.open')" location="right" :disabled="!toolbarCollapsed">
@@ -1065,6 +1102,9 @@ async function cancelBuild() {
             <!-- Freigabe-Warteschlange (gestaffelte Veröffentlichung): Overlay
                  über dem Dateimanager, aus der Werkzeugschiene geöffnet. -->
             <ReviewQueueView @open-status="openStatusView" />
+            <!-- Rubrik „Fragen & Antworten“ (Pro): Eingang, Freigabe und
+                 Einrichtung. Overlay wie die Freigabe-Warteschlange. -->
+            <QuestionsView @activate-license="licenseOpen = true" @notice="notice = $event" />
             <!-- Hyperlink-Suche: Overlay über dem Dateimanager, aus der
                  Werkzeugschiene geöffnet. Der Suchlauf lebt im Store und läuft
                  auch weiter, wenn die Ansicht zwischendurch geschlossen wird. -->

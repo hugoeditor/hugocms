@@ -1,0 +1,116 @@
+{{- /* Fragen & Antworten (HugoCMS Pro): Seite einer Frage.
+
+       Aufbau der Dateien (HugoCMS legt sie bei der Freigabe an):
+         <Abschnitt>/<kurzname>/index.md     Seitenkopf: title, asker, question
+                                             Text darunter: die Antwort (Markdown)
+         <Abschnitt>/<kurzname>/reply-*.md   Seitenkopf: author, reply
+                                             Text darunter: die Antwort darauf
+
+       Alles, was ein Besucher geschrieben hat (question, reply, Namen), wird
+       nur als reiner Text ausgegeben. Markdown gilt allein für die Antworten.
+       Beiträge mit draft: true erscheinen nicht.
+
+       Im Seitenkopf der Frage möglich:
+         closed: true    keine weiteren Beiträge annehmen (Formular entfällt)
+         description     Kurzfassung für Übersicht und Suchmaschinen
+
+       Am Ende stehen strukturierte Daten (QAPage) für Suchmaschinen. */ -}}
+{{ define "main" }}
+{{- $t := partial "questions/texts.html" . -}}
+{{- $replies := slice -}}
+{{- range sort (.Resources.ByType "page") "Date" }}{{ if not .Draft }}{{ $replies = $replies | append . }}{{ end }}{{ end -}}
+{{- $answer := trim .Content " \n\r\t" -}}
+{{ partial "questions/style.html" . }}
+<div class="hq">
+	<h1>{{ .Title }}</h1>
+
+	<article class="hq-post hq-post-visitor">
+		<header class="hq-post-head">
+			<span class="hq-badge">{{ $t.question }}</span>
+			<span>{{ with .Params.asker }}{{ . }}{{ else }}{{ $t.visitor }}{{ end }}</span>
+			{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end }}
+		</header>
+		<p class="hq-text">{{ (.Params.question | default .Title) | htmlEscape | replaceRE "\r?\n" "<br>" | safeHTML }}</p>
+	</article>
+
+	{{- if $answer }}
+	<article class="hq-post hq-post-team" id="answer">
+		<header class="hq-post-head">
+			<span class="hq-badge hq-badge-team">{{ $t.answer }}</span>
+			<span>{{ $t.team }}</span>
+		</header>
+		<div class="hq-answer">{{ .Content }}</div>
+	</article>
+	{{- else }}
+	<p class="hq-note">{{ $t.notAnswered }}</p>
+	{{- end }}
+
+	{{- range $replies }}
+	<article class="hq-post hq-post-visitor">
+		<header class="hq-post-head">
+			<span class="hq-badge">{{ $t.reply }}</span>
+			<span>{{ with .Params.author }}{{ . }}{{ else }}{{ $t.visitor }}{{ end }}</span>
+			{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end }}
+		</header>
+		<p class="hq-text">{{ .Params.reply | default "" | htmlEscape | replaceRE "\r?\n" "<br>" | safeHTML }}</p>
+	</article>
+	{{- if trim .Content " \n\r\t" }}
+	<article class="hq-post hq-post-team">
+		<header class="hq-post-head">
+			<span class="hq-badge hq-badge-team">{{ $t.answer }}</span>
+			<span>{{ $t.team }}</span>
+		</header>
+		<div class="hq-answer">{{ .Content }}</div>
+	</article>
+	{{- end }}
+	{{- end }}
+
+	{{- if not .Params.closed }}
+	<section class="hq-box">
+		<h2>{{ $t.replyTitle }}</h2>
+		<p>{{ $t.replyIntro }}</p>
+		{{ partial "questions/form.html" (dict "page" .File.ContentBaseName "texts" $t) }}
+	</section>
+	{{- end }}
+
+	{{- with .Parent }}
+	<p class="hq-actions">
+		<a class="hq-link-button hq-link-button-plain" href="{{ .RelPermalink }}">{{ $t.all }}</a>
+		<a class="hq-link-button" href="{{ .RelPermalink }}#hq-ask">{{ $t.askOwn }}</a>
+	</p>
+	{{- end }}
+</div>
+{{- $q := dict
+      "@type" "Question"
+      "name" .Title
+      "text" (.Params.question | default .Title)
+      "url" .Permalink
+      "answerCount" (cond (ne $answer "") 1 0)
+      "author" (dict "@type" "Person" "name" (.Params.asker | default $t.visitor)) -}}
+{{- if not .Date.IsZero }}{{ $q = merge $q (dict "datePublished" (.Date.Format "2006-01-02T15:04:05Z07:00")) }}{{ end -}}
+{{- if $answer -}}
+  {{- $a := dict
+        "@type" "Answer"
+        "text" (.Plain | replaceRE "\\s+" " " | strings.TrimSpace)
+        "url" (printf "%s#answer" .Permalink)
+        "author" (dict "@type" "Organization" "name" $t.team "url" site.Home.Permalink) -}}
+  {{- with .Lastmod }}{{ $a = merge $a (dict "datePublished" (.Format "2006-01-02T15:04:05Z07:00")) }}{{ end -}}
+  {{- $q = merge $q (dict "acceptedAnswer" $a) -}}
+{{- end -}}
+{{- $comments := slice -}}
+{{- range $replies -}}
+  {{- $comments = $comments | append (dict
+        "@type" "Comment"
+        "text" (.Params.reply | default "")
+        "datePublished" (.Date.Format "2006-01-02T15:04:05Z07:00")
+        "author" (dict "@type" "Person" "name" (.Params.author | default $t.visitor))) -}}
+  {{- with trim .Plain " \n\r\t" -}}
+    {{- $comments = $comments | append (dict
+          "@type" "Comment"
+          "text" (. | replaceRE "\\s+" " ")
+          "author" (dict "@type" "Organization" "name" $t.team "url" site.Home.Permalink)) -}}
+  {{- end -}}
+{{- end -}}
+{{- with $comments }}{{ $q = merge $q (dict "comment" .) }}{{ end }}
+<script type="application/ld+json">{{ dict "@context" "https://schema.org" "@type" "QAPage" "mainEntity" $q | jsonify | safeJS }}</script>
+{{ end }}

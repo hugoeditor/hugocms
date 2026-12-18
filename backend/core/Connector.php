@@ -214,6 +214,15 @@ final class Connector
     private array $images = ['uploadFormat' => ''];
 
     /**
+     * Rubrik „Fragen & Antworten“ dieser Webseite ([questions] der Mount-
+     * Konfiguration, Pro): Schalter der Annahme und Abschnitt unter dem
+     * Content-Ordner. Die Befehle dazu stehen in {@see ProCommands}.
+     *
+     * @var array{enabled: bool, section: string}
+     */
+    private array $questions = ['enabled' => false, 'section' => MountConfig::QUESTIONS_SECTION_DEFAULT];
+
+    /**
      * Shop-Erweiterung (Anbindung an OpensourceERP) aus der [shop]-Sektion der
      * Mount-Konfiguration: Schalter, Freigaben und vom Zugang nur Hash,
      * Kennung und Erzeugungszeit, nie der Schlüssel selbst ({@see ShopKey}).
@@ -498,6 +507,8 @@ final class Connector
         $this->shop = $config['shop'];
         // Vorgabe-Zielformat für hochgeladene Bilder.
         $this->images = $config['images'];
+        // Rubrik „Fragen & Antworten“ (Schalter, Abschnitt).
+        $this->questions = $config['questions'];
         foreach ($config['warnings'] as $warning) {
             $this->addSetupWarning($warning['key'], $warning['params']);
         }
@@ -664,6 +675,16 @@ final class Connector
                 'reviewget' => $this->cmdReviewGet($request),
                 'reviewapprove' => $this->cmdReviewApprove($request),
                 'reviewdiscard' => $this->cmdReviewDiscard($request),
+                // Rubrik „Fragen & Antworten“ (Pro): questiontoken und
+                // questionsubmit ruft das Formular der Webseite OHNE Anmeldung
+                // auf, die übrigen ein angemeldeter Benutzer.
+                'questiontoken' => $this->cmdQuestionToken(),
+                'questionsubmit' => $this->cmdQuestionSubmit($request),
+                'questionlist' => $this->cmdQuestionList(),
+                'questionapprove' => $this->cmdQuestionApprove($request),
+                'questiondiscard' => $this->cmdQuestionDiscard($request),
+                'questionsetup' => $this->cmdQuestionSetup($request),
+                'questionsettings' => $this->cmdQuestionSettings($request),
                 // Shop-Erweiterung: shopbuild bis shopcommit ruft
                 // OpensourceERP mit Schlüssel auf, die übrigen ein angemeldeter
                 // Administrator in den Projekteinstellungen.
@@ -686,7 +707,15 @@ final class Connector
 
             Response::ok($data);
         } catch (ApiException $e) {
-            $this->logger->warning($e->getMessage(), ['code' => $e->errorCode(), 'cmd' => $cmd ?? null]);
+            // Ablehnungen der Besucher-Befehle (Formular der Rubrik „Fragen &
+            // Antworten“) nur auf Debug-Stufe: Sie sind der Normalfall bei Spam
+            // und würden das Log sonst mit Warnungen fluten.
+            $context = ['code' => $e->errorCode(), 'cmd' => $cmd ?? null];
+            if (in_array($cmd ?? null, ['questiontoken', 'questionsubmit'], true)) {
+                $this->logger->debug($e->getMessage(), $context);
+            } else {
+                $this->logger->warning($e->getMessage(), $context);
+            }
             Response::fromException($e);
         } catch (Throwable $e) {
             $this->logger->exception($e);
@@ -898,6 +927,10 @@ final class Connector
             // Shop-Erweiterung (Anbindung an OpensourceERP) eingeschaltet? Kein
             // Pro-Merkmal; ohne Hugo-Projekt gibt es nichts zu beliefern.
             'shop' => $this->hugo !== null && $this->shop['enabled'],
+            // Rubrik „Fragen & Antworten“ (Pro): nimmt das Formular der
+            // Webseite Beiträge an? Der Client holt nur dann die Zahl der
+            // wartenden Beiträge für das Abzeichen in der Werkzeugleiste.
+            'questions' => $this->hugo !== null && $this->license()->isPro() && $this->questions['enabled'],
             // Automatikmodus des Cron-Verbesserers dieser Webseite. Der Client
             // zeigt ihn als Schalter in der Liste „zu verbessern“ und in den
             // Projekteinstellungen. `effectivePerDay` ist die Menge, die im
@@ -947,6 +980,7 @@ final class Connector
             'liveAnalysis' => ['pro' => $pro, 'project' => $project, 'service' => $service],
             'searchConsole' => ['pro' => $pro, 'project' => $project, 'gsc' => $this->services['gscClientEmail'] !== null],
             'speech' => ['pro' => $pro, 'service' => $service],
+            'questions' => ['pro' => $pro, 'project' => $project],
         ];
 
         $out = [];

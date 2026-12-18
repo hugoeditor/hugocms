@@ -135,6 +135,15 @@ use HugoCMS\FileManager\Exception\ApiException;
  *               Base64. Nur damit nimmt die Anbindung die PHP-Einstiegspunkte
  *               des Pakets an, und nur signiert ({@see Shop\ShopSync::SIGNED_PHP}).
  *               Nie über die shop*-Befehle der Anbindung gesetzt.
+ *
+ * Reservierte Sektion [questions] (kein Mount): Rubrik „Fragen & Antworten“
+ * (Pro). Besucher der Webseite schicken Fragen und Beiträge über ein
+ * öffentliches Formular; veröffentlicht wird erst nach Freigabe im CMS.
+ *   enabled     (optional) true = das Formular nimmt Beiträge an. Fehlt der
+ *               Eintrag oder steht er auf false, weist der öffentliche Befehl
+ *               alles ab.
+ *   section     (optional) Abschnitt der Rubrik, relativ zum Content-Ordner
+ *               (z. B. "fragen" oder "de/fragen"). Standard: "questions".
  */
 final class MountConfig
 {
@@ -150,6 +159,10 @@ final class MountConfig
     private const GIT_SECTION = 'git';
     private const SHOP_SECTION = 'shop';
     private const IMAGES_SECTION = 'images';
+    private const QUESTIONS_SECTION = 'questions';
+
+    /** Abschnitt der Rubrik „Fragen & Antworten“, wenn [questions] keinen nennt. */
+    public const QUESTIONS_SECTION_DEFAULT = 'questions';
 
     /**
      * Freigaben der Shop-Anbindung: Schlüssel in [shop] => [Feld im Ergebnis,
@@ -169,6 +182,7 @@ final class MountConfig
         self::LIVE_ANALYSIS_SECTION, self::SEARCH_CONSOLE_SECTION,
         self::SEO_REPORT_SECTION, self::IMPROVE_SECTION,
         self::CRON_SECTION, self::GIT_SECTION, self::SHOP_SECTION, self::IMAGES_SECTION,
+        self::QUESTIONS_SECTION,
     ];
 
     /** Zulässige Werte für [images] upload_format (leer = Format beibehalten). */
@@ -253,6 +267,7 @@ final class MountConfig
      *   cron: array{pauseBuild: bool, pauseImprove: bool, pauseHealthcheck: bool},
      *   git: array{autoCommit: bool, commitMessage: string, commitMessagePending: string},
      *   shop: array{enabled: bool, onlineShop: bool, keyHash: ?string, keyHint: ?string, keyCreated: ?string, contentDir: ?string, categoryGroups: ?string, images: ?string, thumbnails: ?string, downloads: ?string, signingKey: ?string},
+     *   questions: array{enabled: bool, section: string},
      *   warnings: list<array{key: string, params: list<mixed>}>
      * }
      */
@@ -291,6 +306,8 @@ final class MountConfig
         $shop = self::shopSection([], $configPath, $warnings);
         // Vorgabe des Upload-Dialogs für Bilder (leer = Format beibehalten).
         $images = ['uploadFormat' => ''];
+        // Rubrik „Fragen & Antworten“: aus, bis sie eingerichtet wird.
+        $questions = ['enabled' => false, 'section' => self::QUESTIONS_SECTION_DEFAULT];
 
         foreach ($raw as $name => $section) {
             if (!is_array($section)) {
@@ -383,6 +400,17 @@ final class MountConfig
                 continue;
             }
 
+            // Rubrik „Fragen & Antworten“ (optional, pro Webseite). Ein
+            // unbrauchbarer Abschnittsname fällt auf die Vorgabe zurück — die
+            // Datei bleibt gültig.
+            if (strtolower((string) $name) === self::QUESTIONS_SECTION) {
+                $questions = [
+                    'enabled' => filter_var($section['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN),
+                    'section' => self::questionsSection($section['section'] ?? '') ?? self::QUESTIONS_SECTION_DEFAULT,
+                ];
+                continue;
+            }
+
             // Shop-Erweiterung (optional, pro Webseite).
             if (strtolower((string) $name) === self::SHOP_SECTION) {
                 $shop = self::shopSection($section, $configPath, $warnings);
@@ -465,8 +493,22 @@ final class MountConfig
             'git' => $git,
             'shop' => $shop,
             'images' => $images,
+            'questions' => $questions,
             'warnings' => $warnings,
         ];
+    }
+
+    /**
+     * Normalisiert den Abschnitt der Rubrik „Fragen & Antworten“: ein Pfad
+     * relativ zum Content-Ordner aus höchstens drei Teilen, jeder nur aus
+     * Kleinbuchstaben, Ziffern, Binde- und Unterstrich. Alles andere (leer,
+     * `..`, absolute Pfade) ergibt null.
+     */
+    public static function questionsSection(mixed $value): ?string
+    {
+        $section = trim(str_replace('\\', '/', trim((string) $value)), '/');
+
+        return preg_match('~^[a-z0-9][a-z0-9_-]{0,40}(/[a-z0-9][a-z0-9_-]{0,40}){0,2}$~', $section) === 1 ? $section : null;
     }
 
     /** Normalisiert ein Zielformat (Kleinschreibung, jpeg → jpg); unbekannt → leer. */

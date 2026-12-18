@@ -53,6 +53,10 @@ hugocms-2026/                     # Quell-Repo (Entwicklung)
 │   │   │   │   ├── IgnoreStore.php       # dauerhaft ignorierte Funde je Webseite
 │   │   │   │   ├── Checks.php / RuleCatalog.php / HtmlInspector.php / …
 │   │   │   │   └── ContentQualityService.php # LLM-Qualitätsprüfung je Inhaltsdatei
+│   │   │   ├── Questions/            # Rubrik „Fragen & Antworten“
+│   │   │   │   ├── QuestionStore.php     # Eingang ungeprüfter Beiträge (var/questions/)
+│   │   │   │   ├── QuestionForm.php      # Prüfung, Zeitmarke, Seitenkopf der Beiträge
+│   │   │   │   └── templates/            # Hugo-Vorlagen, die „Rubrik einrichten“ kopiert
 │   │   │   └── Auth/                 # Mehrbenutzer-Verfahren
 │   │   │       ├── MultiUserDriver.php   # meldet "multiuser" an der AuthFactory an
 │   │   │       ├── MultiUser.php         # mehrere Konten mit Rollen
@@ -796,7 +800,9 @@ Funktionen frei:
 - **SEO-Check** des gebauten Projekts (regelbasierter Bericht mit Funden je Regel),
 - **Content-Qualität** — KI-Prüfung einzelner Inhaltsdateien samt direkter
   **KI-Verbesserung** (auch per Cron),
-- **Git-Versionierung** des Hugo-Projekts.
+- **Git-Versionierung** des Hugo-Projekts,
+- **Fragen & Antworten** — moderierte Rubrik, in der Besucher Fragen stellen
+  (siehe „Fragen & Antworten“).
 
 Voraussetzung für alle Pro-Funktionen ist eine gültige, domaingebundene Lizenz
 (siehe Pro-Schlüssel) und ein konfiguriertes **Hugo-Projekt** der Webseite
@@ -1327,6 +1333,60 @@ domaingebunden), `--mounts=<datei>` (Standard `backend/mounts.ini`),
 1 Laufzeitfehler, 2 Aufruffehler. Der Cron **prüft** nicht selbst — er verbessert
 nur bereits geprüfte Dateien und stößt keine automatische Neuprüfung an.
 
+## Fragen & Antworten (Pro)
+
+Eine moderierte Rubrik für die Webseite: Besucher stellen über ein Formular
+Fragen und können zu einer beantworteten Frage nachhaken. **Nichts erscheint
+ungeprüft** — jeder Beitrag wartet im CMS auf die Freigabe. Es gibt keine
+Benutzerkonten für Besucher und keinen Fremddienst; das Ergebnis sind
+gewöhnliche Hugo-Seiten.
+
+**Einrichten.** Die Ansicht **Fragen** in der Werkzeugschiene bietet für eine
+noch nicht eingerichtete Webseite den Knopf **Rubrik einrichten** (nur
+Administratoren). Er
+
+1. kopiert die mitgelieferten Hugo-Vorlagen in das Projekt —
+   `layouts/<abschnitt>/{list.html,single.html,single.md}` und
+   `layouts/partials/questions/` (Formular, Skript, Gestaltung, Texte de/en).
+   **Vorhandene Dateien werden nie überschrieben**; wer die Vorlagen an sein
+   Theme angepasst hat, behält sie auch bei erneutem Einrichten,
+2. legt die Abschnittsseite `<content>/<abschnitt>/_index.md` an,
+3. schreibt `[questions] enabled`/`section` in die Mount-Konfiguration.
+
+Danach die Rubrik ins Menü der Webseite aufnehmen und veröffentlichen. Die
+Vorlagen sind bewusst schlicht; die Akzentfarbe folgt der CSS-Variablen
+`--hq-accent-color`. Zwei optionale Hugo-Parameter: `params.hugocmsApi`
+(Adresse des Endpunkts, Standard `/cms-api/`) und
+`params.questionsPrivacyUrl` (Verweis auf die Datenschutzerklärung neben der
+Einwilligung).
+
+**Ablauf.** Das Formular schickt den Beitrag an `questionsubmit`. Er landet im
+Eingang unter `backend/var/questions/<hash(source)>/pending/` — also **außerhalb
+der Webseite**, nicht im Content-Ordner. In der Ansicht **Fragen** richtet der
+Benutzer Titel, Text und Namen, schreibt die Antwort (Markdown) und gibt frei.
+Erst die Freigabe legt über `FileService` die Datei an:
+
+- Frage: `<abschnitt>/<kurzname>/index.md` mit `title`, `date`, `asker`,
+  `question`; der Rumpf ist die Antwort.
+- Beitrag zu einer Frage: `<abschnitt>/<kurzname>/reply-<zeit>-<hex>.md` mit
+  `author`, `reply`; der Rumpf ist die (optionale) Antwort darauf.
+
+Sichtbar wird die Seite mit der nächsten Veröffentlichung. Mit `closed: true`
+im Seitenkopf einer Frage nimmt sie keine weiteren Beiträge an. Die
+E-Mail-Adresse des Besuchers wird nie veröffentlicht und mit Freigabe oder
+Verwerfen gelöscht. Ist `[mail]` konfiguriert, meldet HugoCMS jeden neuen
+Beitrag per E-Mail.
+
+**Sicherheit.** `questiontoken` und `questionsubmit` sind die einzigen Befehle
+für Besucher: ohne Sitzung, ohne Cookie. Der Text der Besucher wird nie als
+Markdown oder HTML ausgegeben (die Vorlagen maskieren ihn), im Seitenkopf steht
+er als JSON-Zeichenkette. Gegen Spam wirken ein Köderfeld, eine signierte
+Zeitmarke (Mindestalter 4 s, Höchstalter 3 h), die Herkunftsprüfung
+(`Origin`/`Sec-Fetch-Site`), eine Mengenbegrenzung je Absender (3 in zehn
+Minuten, 8 am Tag; gespeichert wird nur ein Hash der Adresse) und insgesamt
+(60 am Tag), höchstens zwei Verweise je Beitrag und eine Obergrenze von 200
+wartenden Beiträgen.
+
 ## Gestaffelte Veröffentlichung (Freigabe)
 
 Damit nicht jede automatische oder ungeprüfte Änderung sofort online geht, gibt
@@ -1573,6 +1633,13 @@ wird nicht nur die eingegebene Adresse, sondern auch, was ihr ähnlich sieht.
 | `auditcontentrequeue`| POST | `key`                           | **Pro:** „Wieder aufnehmen" (Verbesserungs-Vermerk löschen) |
 | `auditcontentqueue`| POST | `ids` (Datei-IDs), `instruction`?  | **Pro:** Dateien ohne Prüfung zur Verbesserung vormerken (mit KI-Anweisung) |
 | `auditcontentdelete`| POST | `key`                            | **Pro:** ein Prüfergebnis löschen                      |
+| `questiontoken` | GET | –                                 | **Pro, ohne Anmeldung:** signierte Zeitmarke für das Formular der Rubrik „Fragen & Antworten“ |
+| `questionsubmit`| POST | `title`?, `text`, `name`?, `email`?, `page`?, `consent`, `t`, `s`, `lang`? | **Pro, ohne Anmeldung:** Frage (ohne `page`) oder Beitrag zur Frage `page` in den Eingang legen |
+| `questionlist`  | GET | –                                 | **Pro:** Zustand der Rubrik und wartende Beiträge |
+| `questionapprove`| POST | `id`, `title`?, `text`, `name`?, `answer`? | **Pro:** Beitrag freigeben — legt die Datei an (Frage braucht `answer`) |
+| `questiondiscard`| POST | `id`                             | **Pro:** Beitrag verwerfen |
+| `questionsetup` | POST | `section`, `lang` (`de`\|`en`)   | **Pro, Administrator:** Vorlagen kopieren, Abschnittsseite anlegen, Annahme einschalten |
+| `questionsettings`| POST | `enabled`                       | **Pro, Administrator:** Annahme ein- oder ausschalten |
 | `reviewsave`| POST   | `target` (ID), `content`             | Inhalt als Freigabe-Entwurf ablegen (nicht live)     |
 | `reviewlist`| GET    | –                                    | offene Entwürfe der Warteschlange auflisten            |
 | `reviewget` | GET    | `key`                                | Entwurf samt aktuellem Live-Stand (für den Diff)       |

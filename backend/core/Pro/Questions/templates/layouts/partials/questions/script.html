@@ -1,0 +1,122 @@
+{{- /* Fragen & Antworten (HugoCMS Pro): Skript des Formulars.
+
+       Steht direkt in der Seite – nur auf Seiten mit Formular, ohne eigene
+       Anfrage. Die signierte Zeitmarke holt es erst, wenn der Besucher das
+       Formular berührt; beim Laden der Seite geht nichts an den Server.
+
+       HugoCMS nimmt Beiträge erst einige Sekunden nach Ausgabe der Zeitmarke
+       an (Schutz vor Spam-Programmen). Wer schneller ist, wartet hier kurz. */ -}}
+<script>
+(function () {
+	'use strict';
+	var form = document.querySelector('[data-hq-form]');
+	if (!form) return;
+
+	var api = form.getAttribute('data-api');
+	var errors = {};
+	try { errors = JSON.parse(form.getAttribute('data-errors')) || {}; } catch (e) { errors = {}; }
+	var message = form.querySelector('[data-hq-message]');
+	var button = form.querySelector('button[type="submit"]');
+	var tokenRequest = null;
+	var fetched = 0;
+	var WAIT = 5000;
+
+	function url(cmd) {
+		return api + (api.indexOf('?') === -1 ? '?' : '&') + 'cmd=' + cmd;
+	}
+
+	function token() {
+		if (!tokenRequest) {
+			tokenRequest = fetch(url('questiontoken'), { credentials: 'omit', cache: 'no-store' })
+				.then(function (r) { return r.json(); })
+				.then(function (j) {
+					if (!j || !j.ok) throw j;
+					fetched = Date.now();
+					return j.data;
+				})
+				.catch(function (j) { tokenRequest = null; throw j; });
+		}
+		return tokenRequest;
+	}
+
+	function show(text, good) {
+		message.textContent = text;
+		message.className = 'hq-message ' + (good ? 'hq-message-good' : 'hq-message-bad');
+		message.hidden = false;
+	}
+
+	/* Übersetzt die Fehlerantwort von HugoCMS: error.key wählt den Text,
+	   error.params[0] füllt die Zahl ein. */
+	function errorText(answer) {
+		var error = answer && answer.error;
+		var text = (error && errors[error.key]) || errors.other || 'Error';
+		var number = error && error.params && error.params.length ? error.params[0] : '';
+		return text.replace('%d', number);
+	}
+
+	function field(name) { return form.elements[name]; }
+
+	function fail(key, number, element) {
+		if (element) element.focus();
+		show(errorText({ error: { key: key, params: [number] } }), false);
+		return false;
+	}
+
+	/* Prüfung im Browser – dieselben Grenzen wie auf dem Server, damit der
+	   Fehler sofort am richtigen Feld steht. */
+	function valid() {
+		var title = field('title');
+		if (title && title.value.trim().length < 10) return fail('QUESTION-TITLE-SHORT', 10, title);
+		if (field('text').value.trim().length < 20) return fail('QUESTION-TEXT-SHORT', 20, field('text'));
+		if (field('email').value.trim() !== '' && !field('email').checkValidity()) return fail('QUESTION-EMAIL-INVALID', '', field('email'));
+		if (!field('consent').checked) return fail('QUESTION-CONSENT-MISSING', '', field('consent'));
+		return true;
+	}
+
+	form.addEventListener('focusin', function () { token().catch(function () {}); }, { once: true });
+
+	form.addEventListener('submit', function (event) {
+		event.preventDefault();
+		if (!valid()) return;
+		button.disabled = true;
+		message.hidden = true;
+
+		token().then(function (t) {
+			var rest = WAIT - (Date.now() - fetched);
+			return new Promise(function (go) { setTimeout(function () { go(t); }, Math.max(0, rest)); });
+		}).then(function (t) {
+			var data = new URLSearchParams(new FormData(form));
+			data.set('t', t.t);
+			data.set('s', t.s);
+			data.set('lang', form.getAttribute('data-lang') || '');
+			return fetch(url('questionsubmit'), {
+				method: 'POST',
+				credentials: 'omit',
+				headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+				body: data.toString()
+			});
+		}).then(function (r) { return r.json(); }).then(function (answer) {
+			if (answer && answer.ok) {
+				form.reset();
+				show(form.getAttribute('data-sent'), true);
+				/* Nach dem Erfolg bleibt nur die Meldung stehen – so ist
+				   eindeutig, dass der Beitrag angekommen ist. */
+				Array.prototype.forEach.call(form.children, function (child) {
+					if (child !== message) child.hidden = true;
+				});
+				message.setAttribute('tabindex', '-1');
+				message.focus();
+				return;
+			}
+			/* Abgelaufene Zeitmarke: beim nächsten Versuch eine neue holen. */
+			if (answer && answer.error && answer.error.key === 'QUESTION-TOKEN-INVALID') tokenRequest = null;
+			show(errorText(answer), false);
+			button.disabled = false;
+		}).catch(function (answer) {
+			tokenRequest = null;
+			show(answer && answer.error ? errorText(answer) : (errors.network || errors.other || 'Error'), false);
+			button.disabled = false;
+		});
+	});
+})();
+</script>

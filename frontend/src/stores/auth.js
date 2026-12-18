@@ -57,6 +57,7 @@ export const useAuthStore = defineStore('auth', {
     searchConsole: false,
     searchConsoleProperty: '',
     review: false, // gestaffelte Veröffentlichung: Entwürfe zur Freigabe (Hugo-Projekt)
+    questions: false, // Rubrik „Fragen & Antworten“ eingeschaltet (Pro + Hugo-Projekt)
     linkScan: false, // Hyperlink-Suche in content/ und public/ (Hugo-Projekt, frei)
     shop: false, // Shop-Erweiterung (Anbindung an OpensourceERP) eingeschaltet, kein Pro-Merkmal
     // Automatikmodus des Cron-Verbesserers dieser Webseite ([improve] der
@@ -140,6 +141,7 @@ export const useAuthStore = defineStore('auth', {
       this.searchConsole = data.searchConsole ?? false
       this.searchConsoleProperty = data.searchConsoleProperty ?? ''
       this.review = data.review ?? false
+      this.questions = data.questions ?? false
       this.linkScan = data.linkScan ?? false
       this.shop = data.shop ?? false
       this.improve = data.improve ?? { auto: false, windowStart: '07:00', windowEnd: '16:00', perDay: 3, effectivePerDay: 3, skipWeekends: true }

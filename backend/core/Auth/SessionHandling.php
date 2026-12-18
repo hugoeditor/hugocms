@@ -27,6 +27,12 @@ trait SessionHandling
      */
     private const EXPIRES_KEY = 'hugocms_fm_expires';
 
+    /**
+     * Öffentliche Befehle ohne Sitzung (Formular „Fragen & Antworten“ der
+     * Webseite). Sie prüfen weder Anmeldung noch CSRF-Token.
+     */
+    private const SESSIONLESS_COMMANDS = ['questiontoken', 'questionsubmit'];
+
     /** Name des Sitzungs-Cookies (statt des Standards PHPSESSID). */
     private const SESSION_NAME = 'HUGOCMS';
 
@@ -45,6 +51,14 @@ trait SessionHandling
         // Sitzungsverzeichnis an — bei einem Build-Cron alle 15 Minuten sind das
         // fast hundert Dateien am Tag, die nie jemand abholt.
         if (PHP_SAPI === 'cli') {
+            return false;
+        }
+        // Befehle, die das Formular einer Webseite ohne Anmeldung aufruft,
+        // laufen ohne Sitzung: Ein Besucher der Webseite bekäme sonst das
+        // Sitzungs-Cookie des CMS gesetzt, und jede Anfrage legte eine
+        // Sitzungsdatei an, die nie jemand abholt.
+        $cmd = $_GET['cmd'] ?? $_POST['cmd'] ?? '';
+        if (is_string($cmd) && in_array($cmd, self::SESSIONLESS_COMMANDS, true)) {
             return false;
         }
         if (session_status() !== PHP_SESSION_NONE || headers_sent()) {

@@ -1,0 +1,59 @@
+{{- /* Fragen & Antworten (HugoCMS Pro): Formular.
+
+       Kontext: dict mit
+         "page"   Kurzname der Frage (Ordnername im Abschnitt) – dann ist es das
+                  Formular für einen weiteren Beitrag; leer für eine neue Frage
+         "texts"  das Dict aus questions/texts.html
+
+       Gesendet wird per Skript (questions/script.html) an HugoCMS. Dort wartet
+       der Beitrag im Eingang, bis ihn jemand im CMS unter „Fragen“ freigibt.
+
+       Einstellungen in der Hugo-Konfiguration (params), beide freiwillig:
+         hugocmsApi           Adresse des HugoCMS-Endpunkts, Vorgabe "/cms-api/"
+         questionsPrivacyUrl  Adresse der Datenschutzerklärung; mit ihr steht
+                              ein Verweis hinter der Einwilligung
+
+       Das Feld „website“ ist ein Köder für Spam-Programme und für Menschen
+       unsichtbar. */ -}}
+{{- $t := .texts -}}
+{{- $new := not .page -}}
+{{- $api := site.Params.hugocmsApi | default "/cms-api/" -}}
+<form class="hq-form" novalidate data-hq-form
+      data-api="{{ $api }}"
+      data-lang="{{ site.Language.Lang }}"
+      data-sent="{{ if $new }}{{ $t.sentQuestion }}{{ else }}{{ $t.sentReply }}{{ end }}"
+      data-errors="{{ $t.errors | jsonify }}">
+	<input type="hidden" name="page" value="{{ .page }}">
+	<div class="hq-bait" aria-hidden="true">
+		<label for="hq-website">{{ $t.bait }}</label>
+		<input type="text" id="hq-website" name="website" tabindex="-1" autocomplete="off">
+	</div>
+	{{- if $new }}
+	<div class="hq-field">
+		<label for="hq-title">{{ $t.fieldTitle }}*</label>
+		<input type="text" id="hq-title" name="title" required minlength="10" maxlength="120" placeholder="{{ $t.fieldTitleHint }}">
+	</div>
+	{{- end }}
+	<div class="hq-field">
+		<label for="hq-text">{{ if $new }}{{ $t.fieldText }}{{ else }}{{ $t.fieldReply }}{{ end }}*</label>
+		<textarea id="hq-text" name="text" rows="6" required minlength="20" maxlength="3000" placeholder="{{ if $new }}{{ $t.fieldTextHint }}{{ else }}{{ $t.fieldReplyHint }}{{ end }}"></textarea>
+	</div>
+	<div class="hq-row">
+		<div class="hq-field">
+			<label for="hq-name">{{ $t.fieldName }}</label>
+			<input type="text" id="hq-name" name="name" maxlength="60" autocomplete="name" placeholder="{{ $t.fieldNameHint }}">
+		</div>
+		<div class="hq-field">
+			<label for="hq-email">{{ $t.fieldEmail }}</label>
+			<input type="email" id="hq-email" name="email" maxlength="120" autocomplete="email" placeholder="{{ $t.fieldEmailHint }}">
+		</div>
+	</div>
+	<p class="hq-hint">{{ $t.optional }}</p>
+	<div class="hq-consent">
+		<input type="checkbox" id="hq-consent" name="consent" value="1" required>
+		<label for="hq-consent">{{ $t.consent }}{{ with site.Params.questionsPrivacyUrl }} <a href="{{ . }}">{{ $t.privacy }}</a>{{ end }}*</label>
+	</div>
+	<div class="hq-message" data-hq-message role="alert" hidden></div>
+	<button class="hq-button" type="submit">{{ if $new }}{{ $t.send }}{{ else }}{{ $t.sendReply }}{{ end }}</button>
+</form>
+{{ partial "questions/script.html" . }}

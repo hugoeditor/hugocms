@@ -1,0 +1,49 @@
+{{- /* Fragen & Antworten (HugoCMS Pro): Übersicht der Rubrik.
+
+       Zeigt den Text der Abschnittsseite (_index.md), darunter die
+       veröffentlichten Fragen (neueste zuerst) und das Formular für eine neue
+       Frage. Angelegt von HugoCMS („Rubrik einrichten“); die Datei gehört
+       danach Ihnen und darf an das Theme angepasst werden.
+
+       Voraussetzung im Theme: baseof.html mit dem Block "main" – das ist bei
+       nahezu allen Hugo-Themes der Fall. */ -}}
+{{ define "main" }}
+{{- $t := partial "questions/texts.html" . -}}
+{{- $questions := .RegularPages.ByDate.Reverse -}}
+{{ partial "questions/style.html" . }}
+<div class="hq">
+	<h1>{{ .Title }}</h1>
+	{{ with .Description }}<p class="hq-intro">{{ . }}</p>{{ end }}
+	{{ with .Content }}<div class="hq-intro">{{ . }}</div>{{ end }}
+	<p><a class="hq-link-button" href="#hq-ask">{{ $t.ask }}</a></p>
+
+	{{- if $questions }}
+	<ul class="hq-list">
+		{{- range $questions }}
+		{{- $replies := 0 -}}
+		{{- range .Resources.ByType "page" }}{{ if not .Draft }}{{ $replies = add $replies 1 }}{{ end }}{{ end -}}
+		{{- $short := .Description | default (.Params.question | default "" | replaceRE "\\s+" " " | truncate 220) }}
+		<li>
+			<a class="hq-card" href="{{ .RelPermalink }}">
+				<h2>{{ .Title }}</h2>
+				{{ with $short }}<p>{{ . }}</p>{{ end }}
+				<span class="hq-card-foot">
+					{{- if not .Date.IsZero }}<time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date | time.Format ":date_long" }}</time>{{ end -}}
+					{{- if trim .Content " \n\r\t" }}<span class="hq-badge hq-badge-team">{{ $t.answered }}</span>{{ else }}<span class="hq-badge">{{ $t.open }}</span>{{ end -}}
+					{{- if $replies }}<span>{{ $replies }} {{ if eq $replies 1 }}{{ $t.oneReply }}{{ else }}{{ $t.moreReplies }}{{ end }}</span>{{ end -}}
+				</span>
+			</a>
+		</li>
+		{{- end }}
+	</ul>
+	{{- else }}
+	<p class="hq-note">{{ $t.empty }}</p>
+	{{- end }}
+
+	<section class="hq-box" id="hq-ask">
+		<h2>{{ $t.formTitle }}</h2>
+		<p>{{ $t.formIntro }}</p>
+		{{ partial "questions/form.html" (dict "page" "" "texts" $t) }}
+	</section>
+</div>
+{{ end }}
