@@ -50,7 +50,7 @@
 	</div>
 	<p class="hq-hint">{{ $t.optional }}</p>
 	<div class="hq-consent">
-		<input type="checkbox" id="hq-consent" name="consent" value="1" required>
+		<input type="checkbox" id="hq-consent" name="consent" value="1" checked required>
 		<label for="hq-consent">{{ $t.consent }}{{ with site.Params.questionsPrivacyUrl }} <a href="{{ . }}">{{ $t.privacy }}</a>{{ end }}*</label>
 	</div>
 	<div class="hq-message" data-hq-message role="alert" hidden></div>
