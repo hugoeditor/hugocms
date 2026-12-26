@@ -557,30 +557,6 @@ const busy = computed(
             </v-btn>
           </div>
 
-          <!-- Geänderte Dateien, je Zeile mit der Art der Änderung -->
-          <div v-if="changes.length" class="mb-3">
-            <div
-              v-for="c in changes"
-              :key="c.status + '-' + c.path"
-              class="d-flex align-center py-1"
-            >
-              <v-chip
-                :color="GROUP_META[c.group].color"
-                :prepend-icon="GROUP_META[c.group].icon"
-                size="x-small"
-                variant="tonal"
-                label
-                class="repo-badge mr-2"
-              >
-                {{ $t(GROUP_META[c.group].label) }}
-              </v-chip>
-              <span class="repo-path">{{ c.path }}</span>
-              <span v-if="c.from" class="text-caption text-medium-emphasis ml-2 flex-shrink-0">
-                {{ $t('repo.renamedFrom', [c.from]) }}
-              </span>
-            </div>
-          </div>
-
           <!-- Commit-Formular -->
           <v-textarea
             v-model="message"
@@ -654,6 +630,32 @@ const busy = computed(
           </v-alert>
 
           <v-alert v-if="error" type="error" density="compact" class="mb-3">{{ error }}</v-alert>
+
+          <!-- Geänderte Dateien, je Zeile mit der Art der Änderung. Steht bewusst
+               UNTER dem Formular: Bei vielen Änderungen rutschte der Knopf
+               „Versionsstand sichern“ sonst weit aus dem Blickfeld. -->
+          <div v-if="changes.length" class="mb-3">
+            <div
+              v-for="c in changes"
+              :key="c.status + '-' + c.path"
+              class="d-flex align-center py-1"
+            >
+              <v-chip
+                :color="GROUP_META[c.group].color"
+                :prepend-icon="GROUP_META[c.group].icon"
+                size="x-small"
+                variant="tonal"
+                label
+                class="repo-badge mr-2"
+              >
+                {{ $t(GROUP_META[c.group].label) }}
+              </v-chip>
+              <span class="repo-path">{{ c.path }}</span>
+              <span v-if="c.from" class="text-caption text-medium-emphasis ml-2 flex-shrink-0">
+                {{ $t('repo.renamedFrom', [c.from]) }}
+              </span>
+            </div>
+          </div>
 
           <!-- Commit-Verlauf -->
           <div class="text-subtitle-2 mb-1">{{ $t('repo.history') }}</div>
